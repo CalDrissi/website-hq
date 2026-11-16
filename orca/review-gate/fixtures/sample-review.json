@@ -1,0 +1,52 @@
+{
+  "_comment": "LOCAL STUB — approximation of a Kody review payload for a fleet PR. Used to develop/test triage.mjs until live Kodus is wired (no KODUS_* key in agent-keys yet, 0 PRs open). Fields mirror Kodus reviewOptions categories (bug|performance|security|business_logic) and severities (critical|high|medium|low). Replace with real payload shape once the live integration seam is connected.",
+  "pullRequest": {
+    "number": 0,
+    "title": "feat(app-infra): Astro + Cloudflare scaffold",
+    "headBranch": "agent/app-infra",
+    "baseBranch": "main",
+    "url": "https://github.com/website-hq/website-hq-dev/pull/0"
+  },
+  "review": {
+    "status": "changes_requested",
+    "summary": "Scaffold is sound; one secret-handling bug and a perf nit block merge. Authoring agent: agent/app-infra",
+    "findings": [
+      {
+        "id": "f1",
+        "severity": "critical",
+        "category": "security",
+        "file": "src/pages/api/deploy.ts",
+        "line": 42,
+        "title": "Cloudflare API token read from client-exposed import.meta.env",
+        "suggestion": "Move CF_API_TOKEN to a server-only binding (wrangler secret / platform env), never a PUBLIC_ var."
+      },
+      {
+        "id": "f2",
+        "severity": "high",
+        "category": "bug",
+        "file": "src/lib/sites.ts",
+        "line": 17,
+        "title": "Unhandled rejection when D1 binding is undefined in local dev",
+        "suggestion": "Guard `env.DB` and fail with a clear error before querying."
+      },
+      {
+        "id": "f3",
+        "severity": "medium",
+        "category": "performance",
+        "file": "astro.config.mjs",
+        "line": 9,
+        "title": "Cloudflare adapter in directory mode re-bundles per route",
+        "suggestion": "Use `mode: 'advanced'` for a single worker bundle across the fleet dashboard."
+      },
+      {
+        "id": "f4",
+        "severity": "low",
+        "category": "business_logic",
+        "file": "src/pages/index.astro",
+        "line": 3,
+        "title": "Placeholder site list not wired to data-d1 source",
+        "suggestion": "Acceptable for scaffold PR; track as follow-up for data-d1 agent."
+      }
+    ]
+  }
+}

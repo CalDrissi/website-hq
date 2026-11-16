@@ -1,0 +1,106 @@
+# Kodus review-gate config — Website HQ fleet
+# Owner: code-review-gate agent (branch agent/code-review-gate)
+# Schema reference: https://github.com/kodustech/kodus-ai/blob/main/default-kodus-config.yml
+#
+# Purpose: make Kody pick up EVERY fleet PR into `main` automatically and review
+# it across all four dimensions, so no agent's PR merges without the gate.
+# Unknown keys are silently dropped by Kodus — keep key names exact.
+version: "2.0"
+
+# --- Gate activation -------------------------------------------------------
+# Opt-in: this file only takes effect when the override flag is on.
+kodusConfigFileOverridesWebPreferences: true
+automatedReviewActive: true          # review on PR open, no manual trigger
+runOnDraft: false                    # draft PRs are works-in-progress; skip
+reviewMode: balanced                 # routed up to heavy by risk rules below
+showStatusFeedback: true             # surface skip/block status to the author
+
+# Only gate PRs that target the integration branch. Every fleet agent opens
+# its PR from agent/<name> -> main, so this catches the whole fleet.
+baseBranches:
+  - main
+
+# --- What Kody reviews ------------------------------------------------------
+reviewOptions:
+  bug: true
+  performance: true
+  security: true
+  business_logic: true
+
+deterministicEvidence:
+  ciChecks: true                     # fold qa-verify build+lint results in
+  tools:
+    secrets: true                    # fleet handles Cloudflare/D1 creds
+    dependencies: true               # flag known CVEs in added deps
+
+# Honour repo-level instructions (CLAUDE.md / AGENTS.md / orca/agent-sop.md).
+repoInstructionsEnabled: true
+
+# --- Follow-up cadence ------------------------------------------------------
+# Agents push iteratively; auto-pause batches rapid pushes into one review
+# instead of firing on every commit.
+reviewCadence:
+  type: auto_pause
+  timeWindow: 15                     # minutes
+  pushesToTrigger: 3
+
+# --- Risk routing: escalate the dangerous PRs to a heavy review ------------
+riskAssessmentActive: true
+riskReviewRouting:
+  noRisk: balanced
+  riskFound: heavy
+approvalSensitivePaths:
+  - "**/wrangler.toml"
+  - "**/wrangler.jsonc"
+  - "**/migrations/**"
+  - "**/.github/workflows/**"
+  - "orca/**"
+
+# --- Status & suggestions ---------------------------------------------------
+isRequestChangesActive: true         # gate can block merge on critical/high
+enableCommittableSuggestions: true   # let authors one-click apply fixes
+suggestionControl:
+  applyFiltersToKodyRules: true
+  severityLevelFilter: medium        # surface medium+; low shown in summary only
+
+summary:
+  generatePRSummary: true
+  behaviourForExistingDescription: replace
+  customInstructions: >
+    End the summary with a line "Authoring agent: agent/<branch>" so the
+    code-review-gate triage can route findings back to the right fleet agent.
+
+# --- Noise suppression ------------------------------------------------------
+# Mirrors .gitignore plus generated/vendored artefacts Kody should never read.
+ignorePaths:
+  - "node_modules/**"
+  - "dist/**"
+  - ".astro/**"
+  - ".wrangler/**"
+  - "graphify-out/**"
+  - "**/*.local"
+  - ".env"
+  - ".env*"
+  - ".dev.vars"
+  - "**/pnpm-lock.yaml"
+  - "**/package-lock.json"
+  - "**/*.min.js"
+  - "**/*.map"
+  - "public/assets/**"
+ignoredTitleKeywords:
+  - "[skip-review]"
+  - "[wip]"
+
+# --- Author-facing messages -------------------------------------------------
+customMessages:
+  startReviewMessage:
+    status: only_when_opened
+    content: >
+      🛂 Website HQ review gate — Kody is reviewing this fleet PR against main.
+      Findings are triaged by the code-review-gate agent; address critical/high
+      before requesting merge.
+  endReviewMessage:
+    status: only_when_opened
+    content: >
+      Review gate pass complete. See the summary above, then run the fleet
+      triage (orca/review-gate/triage.mjs) for a per-severity rollup.
