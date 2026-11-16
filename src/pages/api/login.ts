@@ -1,0 +1,63 @@
+// POST /api/login — verify credentials, mint a session, set the cookie.
+import type { APIRoute } from 'astro';
+import { checkCredentials, createSession, sessionCookie } from '../../lib/auth';
+import { getEnv } from '../../lib/env';
+
+export const prerender = false;
+
+export const POST: APIRoute = async ({ request, url }) => {
+  const env = await getEnv();
+  let username = '';
+  let password = '';
+  let wantsJson = false;
+
+  const ct = request.headers.get('content-type') ?? '';
+  if (ct.includes('application/json')) {
+    wantsJson = true;
+    try {
+      const body = (await request.json()) as { username?: string; password?: string };
+      username = body.username ?? '';
+      password = body.password ?? '';
+    } catch {
+      /* ignore */
+    }
+  } else {
+    const form = await request.formData();
+    username = String(form.get('username') ?? '');
+    password = String(form.get('password') ?? '');
+  }
+
+  const ok = checkCredentials(env, username, password);
+  if (!ok) {
+    if (wantsJson) {
+      return new Response(JSON.stringify({ error: 'Invalid credentials' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(null, { status: 302, headers: { Location: '/login?error=1' } });
+  }
+
+  const cookieVal = await createSession(env, username);
+  if (!cookieVal) {
+    return new Response(JSON.stringify({ error: 'Auth is not configured on the server.' }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  const secure = url.protocol === 'https:';
+  const setCookie = sessionCookie(cookieVal, secure);
+
+  // Redirect target from ?next=, defaulting to /.
+  let next = url.searchParams.get('next') || '/';
+  if (!next.startsWith('/') || next.startsWith('//')) next = '/';
+
+  if (wantsJson) {
+    return new Response(JSON.stringify({ ok: true, next }), {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'set-cookie': setCookie },
+    });
+  }
+  return new Response(null, { status: 302, headers: { Location: next, 'set-cookie': setCookie } });
+};

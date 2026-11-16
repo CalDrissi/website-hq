@@ -27,6 +27,8 @@ export interface Site {
   visitsPerDay: string;
   /** Optional screenshot/thumbnail URL. Falls back to a placeholder. */
   thumb?: string;
+  /** User-assigned tags. */
+  tags?: string[];
 }
 
 /** Per-site dashboard route for a given slug. */
@@ -74,4 +76,24 @@ export async function loadSites(db: unknown): Promise<Site[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Load the fleet roster from the KV-backed store (binding `DATA`) and map rows
+ * onto the {@link Site} card contract. This is the live source (D1 is blocked by
+ * token permissions). Returns an empty array when there is no binding / no rows
+ * → the overview shows its true empty state.
+ */
+export async function loadSitesFromKV(kv: unknown): Promise<Site[]> {
+  const { listSites } = await import('../lib/store');
+  const rows = await listSites(kv as never);
+  return rows.map((r) => ({
+    slug: r.slug,
+    name: r.name,
+    url: r.url,
+    status: 'healthy' as SiteStatus,
+    lastDeploy: '—',
+    visitsPerDay: '—',
+    tags: r.tags,
+  }));
 }

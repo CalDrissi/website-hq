@@ -14,22 +14,17 @@
 import SiteDashboardLayout from '../../layouts/SiteDashboardLayout.astro';
 import SitemapDiagramSlot from '../../components/site-dashboard/SitemapDiagramSlot.astro';
 import type { SiteSummary } from '../../components/site-dashboard/SiteSidebar.astro';
-import { loadSites } from '../../data/sites';
+import { loadSitesFromKV } from '../../data/sites';
+import { getEnv } from '../../lib/env';
+
+export const prerender = false;
 
 const { site: slug } = Astro.params;
 
-// Look the site up in the real data layer (empty when no binding / no row).
-// Astro v6 on @astrojs/cloudflare exposes bindings via `cloudflare:workers`.
-// The DB binding is absent until data-d1 is provisioned, so guard everything
-// and fall back to an empty roster → TRUE empty state.
-let db: unknown = undefined;
-try {
-  const mod = await import('cloudflare:workers');
-  db = (mod as any)?.env?.DB;
-} catch {
-  db = undefined;
-}
-const roster = await loadSites(db);
+// Look the site up in the real (KV-backed) data layer. Empty when no binding /
+// no row → TRUE empty state. (D1 is blocked by token perms; store is KV.)
+const env = await getEnv();
+const roster = await loadSitesFromKV(env.DATA);
 const record = roster.find((s) => s.slug === slug) ?? null;
 
 // SiteSummary for the sidebar. When there is no record yet we show the slug as a

@@ -31,6 +31,17 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
     </div>
     <span class="url">{site.url}</span>
 
+    <div class="tags">
+      {(site.tags ?? []).map((t) => <span class="tag-chip">{t}</span>)}
+      <button
+        type="button"
+        class="tag-add"
+        data-add-tag={site.slug}
+        title="Add tag"
+        aria-label={`Add tag to ${site.name}`}
+      >+ tag</button>
+    </div>
+
     <div class="meta">
       <span title="Visits per day">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
@@ -131,6 +142,35 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
     font-size: 12.5px;
     margin: 3px 0 0 17px;
   }
+
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 10px 0 0 17px;
+  }
+  .tag-chip {
+    background: var(--ax-hover);
+    color: var(--ax-text-2);
+    border: 1px solid var(--ax-border);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+  .tag-add {
+    background: transparent;
+    border: 1px dashed var(--ax-border-em);
+    color: var(--ax-text-3);
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 11.5px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 11.5px;
+  }
+  .tag-add:hover { color: var(--ax-text); border-color: var(--ax-text-3); }
 
   .meta {
     display: flex;

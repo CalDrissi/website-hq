@@ -8,9 +8,10 @@ import '../styles/tokens.css';
 interface Props {
   title?: string;
   siteCount?: number;
+  tags?: string[];
 }
 
-const { title = 'Website HQ', siteCount } = Astro.props;
+const { title = 'Website HQ', siteCount, tags = [] } = Astro.props;
 ---
 
 <!doctype html>
@@ -34,16 +35,53 @@ const { title = 'Website HQ', siteCount } = Astro.props;
             All sites {siteCount != null && <span class="n">{siteCount}</span>}
           </a>
         </nav>
-        <div class="side-label">Tags <span class="add" title="New tag">+</span></div>
+        <div class="side-label">Tags <button type="button" class="add" id="add-tag-side" title="Add a tag to a site" aria-label="Add a tag to a site">+</button></div>
         <nav class="side">
-          <span class="side-empty">No tags yet</span>
+          {tags.length === 0 ? (
+            <span class="side-empty">No tags yet</span>
+          ) : (
+            tags.map((t) => (
+              <a href={`/?tag=${encodeURIComponent(t)}`} class="tag-link">
+                <span class="tag" aria-hidden="true"></span>{t}
+              </a>
+            ))
+          )}
         </nav>
+
+        <div class="grow-sp"></div>
+        <form method="post" action="/api/logout" class="logout-form">
+          <button type="submit" class="logout">Sign out</button>
+        </form>
       </aside>
 
       <main class="wrap">
         <slot />
       </main>
     </div>
+
+    <script is:inline>
+      (function () {
+        const btn = document.getElementById('add-tag-side');
+        if (!btn) return;
+        btn.addEventListener('click', async function () {
+          const slug = window.prompt('Which site? Enter its slug (shown in the site URL, e.g. acme-blog):');
+          if (!slug || !slug.trim()) return;
+          const tag = window.prompt('Tag to add:');
+          if (!tag || !tag.trim()) return;
+          const res = await fetch('/api/tags', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ slug: slug.trim(), tag: tag.trim() }),
+          });
+          if (res.ok) {
+            window.location.href = '/';
+          } else {
+            const data = await res.json().catch(function () { return {}; });
+            window.alert(data.error || 'Failed to add tag.');
+          }
+        });
+      })();
+    </script>
   </body>
 </html>
 
@@ -69,7 +107,18 @@ const { title = 'Website HQ', siteCount } = Astro.props;
     letter-spacing: .06em;
     padding: 18px 10px 8px;
   }
-  .side-label .add { font-size: 16px; text-transform: none; cursor: pointer; }
+  .side-label .add {
+    font-size: 16px;
+    line-height: 1;
+    text-transform: none;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    color: var(--ax-text-3);
+    padding: 0 4px;
+    border-radius: var(--ax-r-el);
+  }
+  .side-label .add:hover { color: var(--ax-text); background: var(--ax-hover); }
   .side-empty {
     display: block;
     padding: 7px 10px;
@@ -100,6 +149,32 @@ const { title = 'Website HQ', siteCount } = Astro.props;
     flex: none;
     border: 1.5px solid #b5b5b5;
   }
+  .tag-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: var(--ax-r-el);
+    color: var(--ax-text-2);
+    text-decoration: none;
+    font-size: 13px;
+  }
+  .tag-link:hover { background: var(--ax-hover); color: var(--ax-text); }
+  .sidebar { display: flex; flex-direction: column; }
+  .grow-sp { flex: 1; }
+  .logout-form { padding: 8px 10px 0; }
+  .logout {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    color: var(--ax-text-3);
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 0;
+    cursor: pointer;
+  }
+  .logout:hover { color: var(--ax-text); }
 
   .wrap {
     padding: 40px 32px;

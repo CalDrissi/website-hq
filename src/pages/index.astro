@@ -1,17 +1,37 @@
 ---
 // Fleet overview — responsive grid of site cards, each linking to its
-// per-site dashboard. Owned by the fleet-ui agent.
+// per-site dashboard. Reads the real roster from the KV-backed store (binding
+// DATA). The + button opens a dialog that POSTs to /api/sites (real persistence).
 import FleetLayout from '../layouts/FleetLayout.astro';
 import FleetGrid from '../components/FleetGrid.astro';
-import { sites } from '../data/sites';
+import { loadSitesFromKV } from '../data/sites';
+import { getEnv } from '../lib/env';
+
+export const prerender = false;
+
+const env = await getEnv();
+const allSites = await loadSitesFromKV(env.DATA);
+
+// Optional ?tag= filter (from the sidebar tag links).
+const activeTag = Astro.url.searchParams.get('tag');
+const sites = activeTag
+  ? allSites.filter((s) => (s.tags ?? []).some((t) => t === activeTag))
+  : allSites;
 
 const total = sites.length;
 const down = sites.filter((s) => s.status === 'down').length;
 const warning = sites.filter((s) => s.status === 'warning').length;
 const healthy = total - down - warning;
+
+const error = Astro.url.searchParams.get('error');
+
+// Distinct tags across the whole fleet (for the sidebar).
+const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a, b) =>
+  a.localeCompare(b),
+);
 ---
 
-<FleetLayout title="All sites · Website HQ" siteCount={total}>
+<FleetLayout title="All sites · Website HQ" siteCount={total} tags={tags}>
   <header class="topbar">
     <h1>All sites</h1>
     <div class="summary" aria-label="Fleet health summary">
@@ -20,11 +40,68 @@ const healthy = total - down - warning;
       {down > 0 && <span><span class="dot down"></span>{down} down</span>}
     </div>
     <div class="grow"></div>
-    <button class="btn primary" title="Add site" aria-label="Add site">+</button>
+    <button class="btn primary" id="add-site-btn" title="Add site" aria-label="Add site">+</button>
   </header>
 
+  {error && <p class="error-banner" role="alert">{error}</p>}
+
   <FleetGrid sites={sites} />
+
+  <!-- Add site dialog -->
+  <dialog id="add-site-dialog" class="dialog">
+    <form method="post" action="/api/sites" class="dialog-form">
+      <h2>Add website</h2>
+      <label>
+        <span>Name</span>
+        <input name="name" type="text" placeholder="Acme Blog" required autofocus />
+      </label>
+      <label>
+        <span>Domain / URL</span>
+        <input name="url" type="text" placeholder="https://acme.com" required />
+      </label>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="add-site-cancel">Cancel</button>
+        <button type="submit" class="btn primary wide">Add site</button>
+      </div>
+    </form>
+  </dialog>
 </FleetLayout>
+
+<script is:inline>
+  (function () {
+    const dialog = document.getElementById('add-site-dialog');
+    const openBtn = document.getElementById('add-site-btn');
+    const cancelBtn = document.getElementById('add-site-cancel');
+    if (dialog && openBtn) {
+      openBtn.addEventListener('click', () => dialog.showModal());
+    }
+    if (dialog && cancelBtn) {
+      cancelBtn.addEventListener('click', () => dialog.close());
+    }
+
+    // Inline "add tag" on each site card.
+    document.querySelectorAll('[data-add-tag]').forEach((el) => {
+      el.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const slug = el.getAttribute('data-add-tag');
+        const tag = window.prompt('Add a tag for this site:');
+        if (!tag || !tag.trim()) return;
+        const res = await fetch('/api/tags', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ slug, tag: tag.trim() }),
+        });
+        if (res.ok) {
+          window.location.reload();
+        } else {
+          const data = await res.json().catch(() => ({}));
+          window.alert(data.error || 'Failed to add tag.');
+        }
+      });
+    });
+  })();
+</script>
 
 <style>
   .topbar {
@@ -53,6 +130,16 @@ const healthy = total - down - warning;
   .dot.warning { background: #e6b400; }
   .dot.down { background: var(--ax-error); }
 
+  .error-banner {
+    background: color-mix(in srgb, var(--ax-error) 10%, transparent);
+    color: var(--ax-error);
+    border: 1px solid var(--ax-error);
+    border-radius: var(--ax-r-el);
+    padding: 10px 12px;
+    margin-bottom: 18px;
+    font-size: 13.5px;
+  }
+
   .btn {
     min-width: 34px;
     height: 34px;
@@ -71,6 +158,41 @@ const healthy = total - down - warning;
     color: #fff;
   }
   .btn.primary:hover { background: #333; }
+  .btn.ghost {
+    background: var(--ax-surface);
+    color: var(--ax-text-2);
+    font-size: 14px;
+    font-weight: 500;
+    padding: 0 16px;
+  }
+  .btn.wide { font-size: 14px; padding: 0 18px; min-width: 0; }
+
+  .dialog {
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 0;
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    box-shadow: var(--ax-shadow-med);
+    width: min(92vw, 380px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 14px; padding: 22px 22px 20px; }
+  .dialog-form h2 { font-size: 18px; font-weight: 700; }
+  .dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .dialog-form input {
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    font: inherit;
+    font-size: 14px;
+  }
+  .dialog-form input:focus-visible { outline: 2px solid var(--ax-accent); outline-offset: 1px; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+  .dialog-actions .btn { height: 38px; }
 
   @media (max-width: 760px) {
     .summary { display: none; }

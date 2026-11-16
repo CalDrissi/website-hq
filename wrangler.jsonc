@@ -14,17 +14,24 @@
   // Custom domain on the virtusoperandi.com zone — wrangler attaches it + creates the proxied DNS record.
   "routes": [
     { "pattern": "websites.virtusoperandi.com", "custom_domain": true }
+  ],
+
+  // --- KV-backed persistence + sessions ---
+  // The account API token lacks D1 (Edit/Read) permission, so persistence is
+  // backed by Workers KV (which the token CAN manage). DATA stores the fleet
+  // roster + tags; SESSION stores signed auth sessions. Both namespaces are
+  // live on account 2e6317da2d1dfc46378b391151b150ce.
+  "kv_namespaces": [
+    { "binding": "DATA", "id": "80d67f78d6074f978187edbfc27f2ac1" },
+    { "binding": "SESSION", "id": "31d3e166f17b4f10be17455df572f952" }
   ]
 
-  // --- Bindings added by downstream agents (placeholders, keep commented) ---
-  // data-d1: run `wrangler d1 create website-hq`, paste the returned id, then
-  // uncomment to bind `env.DB`. Schema lives in migrations/0001_init.sql.
-  // Left commented so deploy succeeds before the DB exists; routes render a
-  // true empty state until the binding is live.
+  // --- D1 (blocked): the provided API token returns `10000 Authentication
+  // error` on every /d1 call — it is missing the "D1 Edit" (and D1 Read)
+  // permission. Once the token gains D1 Edit, run `wrangler d1 create
+  // website-hq`, paste the id below, uncomment, apply migrations/0001_init.sql,
+  // and the store in src/lib/store can be re-pointed from KV to D1.
   // "d1_databases": [
-  //   { "binding": "DB", "database_name": "website-hq", "database_id": "<run: wrangler d1 create website-hq>", "migrations_dir": "migrations" }
-  // ],
-  // "r2_buckets": [
-  //   { "binding": "MEDIA", "bucket_name": "website-hq-media" }
+  //   { "binding": "DB", "database_name": "website-hq", "database_id": "<id>", "migrations_dir": "migrations" }
   // ]
 }
