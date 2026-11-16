@@ -1,0 +1,352 @@
+{
+  "generatedAt": null,
+  "site": {
+    "root": "/Users/caldrissi/orca/workspaces/website-hq-dev/sitemap-engine/packages/sitemap-engine/fixtures/sample-astro-site",
+    "name": "5K IPTV",
+    "baseUrl": "https://5kiptv.example"
+  },
+  "node": {
+    "id": "root",
+    "path": "/",
+    "title": "Home",
+    "kind": "root",
+    "children": [
+      {
+        "id": "pricing",
+        "path": "/pricing",
+        "title": "Pricing",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/pricing.astro"
+        },
+        "meta": {
+          "status": "unpublished-change",
+          "editor": "Calil",
+          "updatedAt": "2026-11-16",
+          "order": 1
+        }
+      },
+      {
+        "id": "free-trial",
+        "path": "/free-trial",
+        "title": "Free trial",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/free-trial.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Sara",
+          "order": 2
+        }
+      },
+      {
+        "id": "blog",
+        "path": "/blog",
+        "title": "Blog",
+        "kind": "collection",
+        "children": [
+          {
+            "id": "blog__best-devices-2026",
+            "path": "/blog/best-devices-2026",
+            "title": "The best streaming devices in 2026",
+            "kind": "collection-entry",
+            "children": [],
+            "source": {
+              "type": "collection-entry",
+              "file": "src/content/blog/best-devices-2026.md",
+              "collection": "blog",
+              "routeTemplate": "/blog/[...slug]"
+            },
+            "meta": {
+              "draft": false,
+              "languages": [
+                {
+                  "code": "EN",
+                  "enabled": true
+                },
+                {
+                  "code": "FR",
+                  "enabled": true
+                }
+              ],
+              "editor": "Calil",
+              "updatedAt": "2026-11-07",
+              "description": "Our hardware picks for the smoothest playback."
+            }
+          },
+          {
+            "id": "blog__getting-started",
+            "path": "/blog/getting-started",
+            "title": "Getting started with 5K IPTV",
+            "kind": "collection-entry",
+            "children": [],
+            "source": {
+              "type": "collection-entry",
+              "file": "src/content/blog/getting-started.md",
+              "collection": "blog",
+              "routeTemplate": "/blog/[...slug]"
+            },
+            "meta": {
+              "draft": false,
+              "languages": [
+                {
+                  "code": "EN",
+                  "enabled": true
+                },
+                {
+                  "code": "FR",
+                  "enabled": true
+                },
+                {
+                  "code": "DE",
+                  "enabled": true
+                }
+              ],
+              "editor": "Sara",
+              "updatedAt": "2026-11-10",
+              "description": "A quick-start guide to streaming on any device."
+            }
+          },
+          {
+            "id": "blog__news",
+            "path": "/blog/news",
+            "title": "News",
+            "kind": "group",
+            "children": [
+              {
+                "id": "blog__news__launch",
+                "path": "/blog/news/launch",
+                "title": "We just launched",
+                "kind": "collection-entry",
+                "children": [],
+                "source": {
+                  "type": "collection-entry",
+                  "file": "src/content/blog/news/launch.md",
+                  "collection": "blog",
+                  "routeTemplate": "/blog/[...slug]"
+                },
+                "meta": {
+                  "draft": false,
+                  "editor": "Calil",
+                  "updatedAt": "2026-10-28"
+                }
+              }
+            ],
+            "source": {
+              "type": "synthetic"
+            }
+          },
+          {
+            "id": "blog__world-cup-streaming",
+            "path": "/blog/world-cup-streaming",
+            "title": "How to stream the World Cup",
+            "kind": "collection-entry",
+            "children": [],
+            "source": {
+              "type": "collection-entry",
+              "file": "src/content/blog/world-cup-streaming.mdx",
+              "collection": "blog",
+              "routeTemplate": "/blog/[...slug]"
+            },
+            "meta": {
+              "draft": true,
+              "status": "draft",
+              "editor": "Sara",
+              "updatedAt": "2026-11-14",
+              "description": "Draft post — not yet published."
+            }
+          }
+        ],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/blog/index.astro",
+          "collection": "blog"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Sara"
+        }
+      },
+      {
+        "id": "contact",
+        "path": "/contact",
+        "title": "Contact",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/contact.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Calil"
+        }
+      },
+      {
+        "id": "devices",
+        "path": "/devices",
+        "title": "Devices",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/devices.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Calil"
+        }
+      },
+      {
+        "id": "faq",
+        "path": "/faq",
+        "title": "FAQ",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/faq.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Calil"
+        }
+      },
+      {
+        "id": "movies",
+        "path": "/movies",
+        "title": "Movies",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/movies.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Sara"
+        }
+      },
+      {
+        "id": "privacy",
+        "path": "/privacy",
+        "title": "Privacy",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/privacy.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Calil"
+        }
+      },
+      {
+        "id": "reviews",
+        "path": "/reviews",
+        "title": "Reviews",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/reviews.astro"
+        },
+        "meta": {
+          "draft": true,
+          "status": "draft",
+          "editor": "Sara"
+        }
+      },
+      {
+        "id": "setup-guide",
+        "path": "/setup-guide",
+        "title": "Setup guide",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/setup-guide.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Calil"
+        }
+      },
+      {
+        "id": "sports",
+        "path": "/sports",
+        "title": "Sports",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/sports.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Sara"
+        }
+      },
+      {
+        "id": "tags",
+        "path": "/tags",
+        "title": "Tags",
+        "kind": "group",
+        "children": [
+          {
+            "id": "tags__tag",
+            "path": "/tags/[tag]",
+            "title": "Tag",
+            "kind": "dynamic",
+            "children": [],
+            "source": {
+              "type": "page-file",
+              "file": "src/pages/tags/[tag].astro"
+            }
+          }
+        ],
+        "source": {
+          "type": "synthetic"
+        }
+      },
+      {
+        "id": "terms",
+        "path": "/terms",
+        "title": "Terms",
+        "kind": "page",
+        "children": [],
+        "source": {
+          "type": "page-file",
+          "file": "src/pages/terms.astro"
+        },
+        "meta": {
+          "status": "published",
+          "editor": "Calil"
+        }
+      }
+    ],
+    "source": {
+      "type": "page-file",
+      "file": "src/pages/index.astro"
+    },
+    "meta": {
+      "status": "published",
+      "editor": "Sara",
+      "updatedAt": "2026-11-12"
+    }
+  },
+  "stats": {
+    "pages": 17,
+    "collections": 1,
+    "entries": 4,
+    "dynamicRoutes": 1,
+    "maxDepth": 3
+  },
+  "warnings": []
+}

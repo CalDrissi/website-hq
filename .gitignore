@@ -9,3 +9,7 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# bootstrap-generated (contains local MCP API keys) — never commit
+.mcp.json
+.agent-sop.md

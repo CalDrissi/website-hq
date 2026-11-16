@@ -1,0 +1,40 @@
+{
+  "name": "@website-hq/sitemap-engine",
+  "version": "0.1.0",
+  "description": "Crawl an Astro site's routes + content collections and emit a normalized sitemap tree JSON for the Website HQ sitemap diagram.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "node": ">=22.6"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "development": "./src/index.ts"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js",
+      "development": "./src/types.ts"
+    }
+  },
+  "bin": {
+    "sitemap-engine": "./bin/sitemap.ts"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test",
+    "sitemap": "node bin/sitemap.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.2"
+  }
+}
