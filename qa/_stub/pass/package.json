@@ -1,0 +1,9 @@
+{
+  "name": "qa-gate-stub-pass",
+  "private": true,
+  "description": "Fixture: build+lint both succeed. Proves the gate reports PASS and exits 0.",
+  "scripts": {
+    "build": "node -e \"console.log('stub build: ok')\"",
+    "lint": "node -e \"console.log('stub lint: 0 problems')\""
+  }
+}

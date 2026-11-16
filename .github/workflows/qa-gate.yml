@@ -1,0 +1,70 @@
+name: qa-gate
+
+# QA gate (owner: qa-verify agent). Runs on every PR branch: production build + lint.
+# Until app-infra lands a root package.json the gate soft-skips green; once the app
+# exists it fails the PR on any build or lint error. The self-test job always runs and
+# proves the gate logic itself still gates (pass fixture green, fail fixture red).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: build + lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect package manager
+        id: pm
+        run: |
+          if [ -f pnpm-lock.yaml ]; then echo "pm=pnpm" >> "$GITHUB_OUTPUT"; else echo "pm=npm" >> "$GITHUB_OUTPUT"; fi
+
+      - uses: pnpm/action-setup@v4
+        if: steps.pm.outputs.pm == 'pnpm'
+        with:
+          version: 9
+
+      # Cache only when a lockfile exists — otherwise setup-node errors on the missing
+      # dependency path (and the gate must stay green before app-infra lands a lockfile).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: ${{ hashFiles('pnpm-lock.yaml', 'package-lock.json') != '' && steps.pm.outputs.pm || '' }}
+          cache-dependency-path: ${{ steps.pm.outputs.pm == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
+
+      - name: Install dependencies
+        if: hashFiles('package.json') != ''
+        run: |
+          if [ "${{ steps.pm.outputs.pm }}" = "pnpm" ]; then
+            pnpm install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Run QA gate (production build + lint)
+        run: bash qa/qa-gate.sh
+
+      - name: Upload QA logs
+        if: always() && hashFiles('qa/.qa-logs/*.log') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-logs
+          path: qa/.qa-logs/
+          retention-days: 7
+
+  self-test:
+    name: gate self-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Self-test the gate (asserts pass/fail/skip paths)
+        run: bash qa/self-test.sh
