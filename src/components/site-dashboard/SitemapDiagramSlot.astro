@@ -1,0 +1,92 @@
+---
+// ╔══════════════════════════════════════════════════════════════════════════╗
+// ║  SITEMAP DIAGRAM ISLAND — MOUNT SLOT                                        ║
+// ║  Owned by: sitemap-diagram agent (react-flow). site-dashboard-ui owns only  ║
+// ║  this placeholder frame + where it sits in the dashboard.                   ║
+// ║                                                                            ║
+// ║  WHEN THE ISLAND IS READY:                                                  ║
+// ║   1. import SitemapDiagram from the sitemap-diagram package;                ║
+// ║   2. replace the <div class="placeholder"> block below with:               ║
+// ║        <SitemapDiagram client:visible site={site} />                        ║
+// ║   3. delete the placeholder <style> rules.                                  ║
+// ║  The sitemap data (routes/content tree) comes from the sitemap-engine agent.║
+// ╚══════════════════════════════════════════════════════════════════════════╝
+interface Props {
+  /** Site identifier handed to the island once it mounts. */
+  site?: string;
+}
+const { site } = Astro.props;
+---
+
+<section class="panel sitemap-panel" data-sitemap-slot data-site={site} aria-label="Sitemap diagram">
+  <h2>
+    Sitemap
+    <span class="hint">Interactive tree · click a page for details</span>
+  </h2>
+
+  <!-- ▼▼▼ SITEMAP DIAGRAM ISLAND MOUNTS HERE (sitemap-diagram agent) ▼▼▼ -->
+  <div class="placeholder">
+    <div class="ph-icon" aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="18" y="4" width="12" height="9" rx="2" />
+        <rect x="4" y="35" width="12" height="9" rx="2" />
+        <rect x="18" y="35" width="12" height="9" rx="2" />
+        <rect x="32" y="35" width="12" height="9" rx="2" />
+        <path d="M24 13v9M24 22H10v13M24 22v13M24 22h14v13" />
+      </svg>
+    </div>
+    <div class="ph-title">Interactive sitemap diagram</div>
+    <div class="ph-sub">
+      Reserved mount point for the <code>sitemap-diagram</code> island (react-flow).
+      Renders the page tree with click-to-open page info.
+    </div>
+  </div>
+  <!-- ▲▲▲ SITEMAP DIAGRAM ISLAND MOUNTS HERE ▲▲▲ -->
+</section>
+
+<style>
+  .sitemap-panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 16px 18px;
+    margin-bottom: 18px;
+  }
+  .sitemap-panel h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .sitemap-panel .hint { color: var(--ax-text-3); font-size: 12.5px; font-weight: 400; }
+
+  /* Placeholder frame — removed when the real island drops in. */
+  .placeholder {
+    min-height: 320px;
+    border: 1.5px dashed var(--ax-border-em);
+    border-radius: var(--ax-r-el);
+    background:
+      repeating-linear-gradient(135deg, transparent 0 11px, rgba(0, 0, 0, .015) 11px 12px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+    padding: 24px;
+  }
+  .ph-icon { color: var(--ax-text-3); }
+  .ph-icon svg { width: 44px; height: 44px; }
+  .ph-title { font-weight: 600; color: var(--ax-text-2); }
+  .ph-sub { color: var(--ax-text-3); font-size: 12.5px; max-width: 420px; line-height: 1.5; }
+  .ph-sub code {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 11.5px;
+    background: var(--ax-bg);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-inner);
+    padding: 1px 5px;
+  }
+</style>

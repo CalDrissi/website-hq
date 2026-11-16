@@ -1,0 +1,149 @@
+---
+// Per-site dashboard left nav. Owned by site-dashboard-ui.
+// Matches the sidebar in nimbalyst-local/mockups/site-dashboard.mockup.html (Astryx Neutral).
+import { defaultNav, type NavGroup, type NavKey } from './nav';
+
+export interface SiteSummary {
+  name: string;
+  url: string;
+  /** Thumbnail image URL for the site preview card. Optional. */
+  thumb?: string;
+  /** Short attention label shown over the thumb, e.g. "Deploy failed". */
+  issue?: string;
+  /** Href for the "All sites" back link (fleet dashboard). */
+  allSitesHref?: string;
+}
+
+interface Props {
+  site: SiteSummary;
+  activePage?: NavKey;
+  nav?: NavGroup[];
+}
+
+const { site, activePage = 'dashboard', nav = defaultNav } = Astro.props;
+const allSitesHref = site.allSitesHref ?? '/';
+---
+
+<aside class="sidebar">
+  <a class="back" href={allSitesHref}>← All sites</a>
+
+  <div class="site">
+    <div class="thumb">
+      {site.thumb && <img src={site.thumb} alt={site.name} />}
+      {site.issue && <span class="issue">{site.issue}</span>}
+    </div>
+    <div class="info">
+      <div class="name">{site.name} <span class="sw" title="Switch site">⇅</span></div>
+      <a class="url" href={site.url} target="_blank" rel="noreferrer">
+        {site.url.replace(/^https?:\/\//, '')} ↗
+      </a>
+    </div>
+  </div>
+
+  {nav.map((group) => (
+    <>
+      {group.label && <div class="sep">{group.label}</div>}
+      <nav class="nav">
+        {group.items.map((item) => (
+          <a href={item.href} data-page={item.key} class={item.key === activePage ? 'active' : undefined}>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" set:html={item.icon} />
+            <span class="label">{item.label}</span>
+            {item.count && <span class="n">{item.count}</span>}
+            {item.badge && <span class={`badge${item.badge.tone === 'red' ? ' red' : ''}`}>{item.badge.text}</span>}
+          </a>
+        ))}
+      </nav>
+    </>
+  ))}
+</aside>
+
+<style>
+  .sidebar {
+    grid-area: sidebar;
+    background: var(--ax-bg);
+    border-right: 1px solid var(--ax-border);
+    padding: 16px 12px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .back {
+    color: var(--ax-text-3);
+    font-size: 12.5px;
+    padding: 4px 8px 14px;
+    display: block;
+  }
+  .back:hover { color: var(--ax-text-2); }
+
+  .site {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    overflow: hidden;
+    margin-bottom: 14px;
+  }
+  .thumb {
+    height: 92px;
+    background: #eee;
+    position: relative;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+  .issue {
+    position: absolute;
+    top: 6px; right: 6px;
+    background: var(--ax-surface);
+    color: var(--ax-on-warning);
+    padding: 2px 8px;
+    border-radius: 20px;
+    font-size: 11px;
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+  }
+  .info { padding: 9px 11px; }
+  .name {
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    justify-content: space-between;
+  }
+  .name .sw { color: var(--ax-text-3); font-size: 11px; font-weight: 400; cursor: pointer; }
+  .url { color: var(--ax-info); font-size: 12px; }
+
+  .nav a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: var(--ax-r-el);
+    color: var(--ax-text-2);
+  }
+  .nav a:hover { background: var(--ax-hover); color: var(--ax-text); }
+  .nav a.active {
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--ax-border), 0 1px 2px rgba(0, 0, 0, .05);
+  }
+  .nav svg { width: 16px; height: 16px; flex: none; }
+  .nav .label { min-width: 0; }
+  .nav .n { margin-left: auto; font-size: 12px; color: var(--ax-text-3); }
+  .nav .badge {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 600;
+    color: #fff;
+    background: var(--ax-accent);
+    border-radius: 9999px;
+    padding: 1px 7px;
+  }
+  .nav .badge.red { background: var(--ax-error); }
+
+  .sep {
+    font-size: 11px;
+    color: var(--ax-text-3);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    padding: 16px 10px 6px;
+  }
+</style>

@@ -1,0 +1,39 @@
+/* ⚠️ LOCAL STUB — owned by the `design-tokens` agent, not `site-dashboard-ui`.
+ * The real Astryx Neutral token package is not merged yet. This is a verbatim local
+ * copy of the light-mode tokens from the mockups' astryx.css so the dashboard shell
+ * can render on-brand for verification.
+ * When design-tokens merges, DELETE this file and import the real token stylesheet.
+ * Source of truth: nimbalyst-local/mockups/_build/astryx.css (Astryx Neutral, light). */
+:root {
+  --ax-bg: #f2f2f2;            /* neutral.light[95] body */
+  --ax-surface: #ffffff;       /* neutral.light[100] */
+  --ax-text: #0a0a0a;          /* text primary */
+  --ax-text-2: #4d4d4d;        /* text secondary */
+  --ax-text-3: #8c8c8c;        /* disabled / dim */
+  --ax-accent: #1a1a1a;        /* primary action: near-black */
+  --ax-accent-muted: #e3e3e3;  /* selected fill */
+  --ax-border: rgba(0, 0, 0, .14);
+  --ax-border-em: #d9d9d9;
+  --ax-hover: rgba(0, 0, 0, .05);
+  --ax-press: rgba(0, 0, 0, .10);
+  --ax-info: #0074e2;    --ax-info-muted: #e2eefb;
+  --ax-success: #198100; --ax-success-muted: #e4f1de;
+  --ax-warning: #ffce2f; --ax-warning-muted: #fff5d1; --ax-on-warning: #6b5000;
+  --ax-error: #c9303a;   --ax-error-muted: #fbe5e6;
+  --ax-r-inner: 6px; --ax-r-el: 10px; --ax-r-box: 12px;
+  --ax-shadow-low: 0 2px 4px rgba(0, 0, 0, .05), 0 4px 8px rgba(0, 0, 0, .10);
+  --ax-shadow-med: 0 2px 4px rgba(0, 0, 0, .05), 0 4px 12px rgba(0, 0, 0, .10);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 14px;
+  background: var(--ax-bg);
+  color: var(--ax-text);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; text-decoration: none; }
+h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+h2, h3 { letter-spacing: 0; }

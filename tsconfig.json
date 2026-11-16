@@ -1,0 +1,8 @@
+{
+  "//": "⚠️ LOCAL STUB — owned by the app-infra agent. Replace when the real scaffold merges.",
+  "extends": "astro/tsconfigs/strict",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react"
+  }
+}

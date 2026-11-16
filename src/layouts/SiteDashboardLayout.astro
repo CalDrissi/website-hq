@@ -1,0 +1,96 @@
+---
+// Per-site dashboard SHELL. Owned by site-dashboard-ui.
+// Composes the left nav (SiteSidebar) + header (SiteHeader) around page content.
+// Layout mirrors nimbalyst-local/mockups/site-dashboard.mockup.html: a 240px nav
+// column + fluid main column, Astryx Neutral light theme.
+//
+// Slots:
+//   - default            → main page content
+//   - "header-actions"   → buttons rendered on the right of the header bar
+import '../styles/tokens.stub.css';
+import SiteSidebar, { type SiteSummary } from '../components/site-dashboard/SiteSidebar.astro';
+import SiteHeader from '../components/site-dashboard/SiteHeader.astro';
+import type { NavKey } from '../components/site-dashboard/nav';
+
+interface Props {
+  site: SiteSummary;
+  title: string;
+  activePage?: NavKey;
+  /** Browser tab / document title. Defaults to "<site> · <title>". */
+  documentTitle?: string;
+}
+
+const { site, title, activePage = 'dashboard', documentTitle } = Astro.props;
+const docTitle = documentTitle ?? `${site.name} · ${title}`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{docTitle}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="shell">
+      <SiteSidebar site={site} activePage={activePage} />
+      <main class="main">
+        <SiteHeader title={title}>
+          <slot name="header-actions" slot="actions" />
+        </SiteHeader>
+        <slot />
+      </main>
+    </div>
+  </body>
+</html>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-areas: 'sidebar main';
+    min-height: 100vh;
+    min-width: 1240px;
+  }
+  .main {
+    grid-area: main;
+    padding: 24px 32px 40px;
+    max-width: 1320px;
+    width: 100%;
+  }
+</style>
+
+<style is:global>
+  /* ⚠️ Placeholder button — the `.btn` component is owned by the `ui-primitives`
+   * agent. Styled here only so header/page actions render on-brand for verification.
+   * Remove when ui-primitives merges its Button. */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 7px 14px;
+    border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border);
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .125s;
+  }
+  .btn:hover { background: #f7f7f7; }
+  .btn.primary {
+    background: var(--ax-accent);
+    border-color: var(--ax-accent);
+    color: #fff;
+  }
+  .btn.primary:hover { background: #333; }
+</style>

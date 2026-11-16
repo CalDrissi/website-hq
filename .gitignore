@@ -9,3 +9,11 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# Per-agent bootstrap artifacts (contain secrets / are env-local) — never commit
+.mcp.json
+.agent-sop.md
+
+# Local verification artifacts
+.playwright-mcp/
+site-dashboard-built.png

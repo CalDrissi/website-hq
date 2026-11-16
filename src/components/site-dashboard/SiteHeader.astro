@@ -1,0 +1,28 @@
+---
+// Per-site dashboard header bar. Owned by site-dashboard-ui.
+// Matches the `.top` header in site-dashboard.mockup.html: title on the left,
+// action buttons on the right. Pass buttons via the `actions` slot.
+interface Props {
+  title: string;
+}
+const { title } = Astro.props;
+const hasActions = Astro.slots.has('actions');
+---
+
+<header class="top">
+  <h1>{title}</h1>
+  <div class="grow"></div>
+  {hasActions && <div class="actions"><slot name="actions" /></div>}
+</header>
+
+<style>
+  .top {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .top h1 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .grow { flex: 1; }
+  .actions { display: flex; align-items: center; gap: 10px; }
+</style>

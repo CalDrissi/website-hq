@@ -1,0 +1,198 @@
+---
+// Demo per-site dashboard page. Owned by site-dashboard-ui.
+// Wires the shell (SiteDashboardLayout + sidebar + header) around dashboard content
+// and the reserved sitemap diagram island slot. Sample data mirrors the
+// site-dashboard mockup (5K IPTV). Real data/content comes from other agents later.
+import SiteDashboardLayout from '../layouts/SiteDashboardLayout.astro';
+import SitemapDiagramSlot from '../components/site-dashboard/SitemapDiagramSlot.astro';
+import type { SiteSummary } from '../components/site-dashboard/SiteSidebar.astro';
+
+const site: SiteSummary = {
+  name: '5K IPTV',
+  url: 'https://5kiptv.com',
+  thumb: '/sites/5kiptv.png',
+  issue: 'Deploy failed',
+  allSitesHref: '/', // → fleet dashboard (owned by fleet-ui)
+};
+---
+
+<SiteDashboardLayout site={site} title="Dashboard" activePage="dashboard">
+  <!-- Header action buttons -->
+  <button class="btn" slot="header-actions">+ New post</button>
+  <button class="btn" slot="header-actions">+ New page</button>
+  <button class="btn primary" slot="header-actions">Edit in Stacki ↗</button>
+
+  <!-- Deploy-failed banner -->
+  <div class="banner">
+    <div class="ic">!</div>
+    <div>
+      <b>Last deploy failed 38 min ago</b> · “Update pricing for DE market”
+      <div class="s">Build error in <code>src/content/markets/de.ts</code> line 42. The live site still shows the previous version.</div>
+    </div>
+    <div class="grow"></div>
+    <button class="btn">View log</button>
+    <button class="btn primary">Retry deploy</button>
+  </div>
+
+  <!-- Stat cards -->
+  <div class="stats">
+    <div class="stat"><div class="l">Pages</div><div class="v">12</div><div class="d mut">1 unpublished change</div></div>
+    <div class="stat"><div class="l">Posts</div><div class="v">38</div><div class="d mut">3 drafts · 1 scheduled</div></div>
+    <div class="stat"><div class="l">Last deploy</div><div class="v err">Failed</div><div class="d mut">38 min ago</div></div>
+    <div class="stat"><div class="l">Visitors today</div><div class="v">2,412</div><div class="d up">+8% vs yesterday</div></div>
+  </div>
+
+  <!-- Interactive sitemap diagram island (reserved slot) -->
+  <SitemapDiagramSlot site="5kiptv" />
+
+  <!-- Two-column content area -->
+  <div class="cols">
+    <div>
+      <div class="panel">
+        <h2>Content <a href="/pages">All content →</a></h2>
+        <div class="tabs"><span class="on">Recent</span><span>Drafts 3</span><span>Scheduled 1</span></div>
+        <div class="row"><div class="grow"><div class="t">Pricing <span class="lang">DE</span></div><div class="m">Page · edited by Calil · 40 min ago</div></div><span class="pill draft">Unpublished change</span></div>
+        <div class="row"><div class="grow"><div class="t">Best IPTV boxes for 2027</div><div class="m">Blog post · edited by Sara · 2 h ago</div></div><span class="pill draft">Draft</span></div>
+        <div class="row"><div class="grow"><div class="t">Champions League: how to watch every match</div><div class="m">Blog post · Nov 18, 09:00</div></div><span class="pill sched">Scheduled</span></div>
+        <div class="row"><div class="grow"><div class="t">FAQ <span class="lang">EN</span> <span class="lang">FR</span></div><div class="m">Page · edited by Calil · yesterday</div></div><span class="pill pub">Published</span></div>
+        <div class="row"><div class="grow"><div class="t">Free trial</div><div class="m">Page · edited by Sara · 3 days ago</div></div><span class="pill pub">Published</span></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <h2>Site health</h2>
+        <div class="check"><span class="dot g"></span>Uptime <span class="cv">Up · 99.96% (30d)</span></div>
+        <div class="check"><span class="dot g"></span>SSL certificate <span class="cv">Valid · 74 days</span></div>
+        <div class="check"><span class="dot g"></span>Domain <span class="cv">Renews Mar 2027</span></div>
+        <div class="check"><span class="dot r"></span>Last deploy <span class="cv warn">Failed</span></div>
+        <div class="check"><span class="dot a"></span>Content <span class="cv warn">No new post in 12 days</span></div>
+      </div>
+
+      <div class="panel">
+        <h2>Connections <a href="/settings">Settings →</a></h2>
+        <div class="check"><span class="dot g"></span>GitHub <span class="cv">site repo · main</span></div>
+        <div class="check"><span class="dot g"></span>Cloudflare <span class="cv">Pages project</span></div>
+        <div class="check"><span class="dot g"></span>CMS <span class="cv">Keystatic</span></div>
+        <div class="check"><span class="dot g"></span>Page editor <span class="cv">Stacki</span></div>
+      </div>
+    </div>
+  </div>
+</SiteDashboardLayout>
+
+<style>
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--ax-warning-muted);
+    border: 1px solid #f1dc8a;
+    border-radius: var(--ax-r-box);
+    padding: 12px 16px;
+    margin-bottom: 18px;
+  }
+  .banner .ic {
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    background: var(--ax-warning);
+    color: #3d2e00;
+    display: grid; place-items: center;
+    font-weight: 700; font-size: 13px; flex: none;
+  }
+  .banner b { font-weight: 600; }
+  .banner .s { color: var(--ax-text-2); font-size: 13px; margin-top: 2px; }
+  .banner code {
+    font-family: ui-monospace, Menlo, monospace;
+    font-size: 12px;
+    background: var(--ax-surface);
+    border: 1px solid #f1dc8a;
+    border-radius: var(--ax-r-inner);
+    padding: 1px 5px;
+  }
+  .banner .grow { flex: 1; }
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .stat {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 14px 16px;
+  }
+  .stat .l { color: var(--ax-text-2); font-size: 13px; }
+  .stat .v { font-size: 24px; font-weight: 700; margin: 4px 0 2px; letter-spacing: -.02em; }
+  .stat .v.err { color: var(--ax-error); }
+  .stat .d { font-size: 12.5px; font-weight: 500; }
+  .up { color: var(--ax-success); }
+  .mut { color: var(--ax-text-3); }
+
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 16px 18px;
+    margin-bottom: 18px;
+  }
+  .panel h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .panel h2 a { color: var(--ax-info); font-size: 13px; font-weight: 500; }
+
+  .tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+  .tabs span { padding: 4px 10px; border-radius: var(--ax-r-inner); color: var(--ax-text-2); font-size: 13px; cursor: pointer; }
+  .tabs span.on {
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--ax-border), 0 1px 2px rgba(0, 0, 0, .06);
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid #f0f0f0;
+  }
+  .row:last-child { border-bottom: 0; }
+  .row .t { font-weight: 500; }
+  .row .m { color: var(--ax-text-3); font-size: 12.5px; margin-top: 1px; }
+  .row .grow { flex: 1; min-width: 0; }
+
+  .pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: var(--ax-r-inner); white-space: nowrap; }
+  .pill.pub { background: var(--ax-success-muted); color: var(--ax-success); }
+  .pill.draft { background: #ececec; color: var(--ax-text-2); }
+  .pill.sched { background: var(--ax-info-muted); color: var(--ax-info); }
+  .lang { font-size: 11px; color: var(--ax-text-3); border: 1px solid var(--ax-border); border-radius: var(--ax-r-inner); padding: 0 5px; }
+
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid #f0f0f0;
+    font-size: 13.5px;
+  }
+  .check:last-child { border-bottom: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.g { background: var(--ax-success); }
+  .dot.a { background: #e6b400; }
+  .dot.r { background: var(--ax-error); }
+  .check .cv { margin-left: auto; color: var(--ax-text-2); font-size: 13px; }
+  .check .cv.warn { color: var(--ax-on-warning); font-weight: 500; }
+</style>
