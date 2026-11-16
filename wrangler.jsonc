@@ -1,0 +1,22 @@
+{
+  // Website HQ — source Cloudflare Worker config.
+  // The @astrojs/cloudflare adapter reads this for bindings/vars/compat during
+  // dev + build, and injects the worker entry (`main`) and computed `assets`
+  // into the generated deploy config under `dist/` at build time — so do NOT
+  // set `main`/`assets` here (they'd point at not-yet-built output and fail).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "website-hq",
+  "compatibility_date": "2025-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  }
+
+  // --- Bindings added by downstream agents (placeholders, keep commented) ---
+  // "d1_databases": [
+  //   { "binding": "DB", "database_name": "website-hq", "database_id": "<set-by-data-d1>" }
+  // ],
+  // "r2_buckets": [
+  //   { "binding": "MEDIA", "bucket_name": "website-hq-media" }
+  // ]
+}

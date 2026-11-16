@@ -1,0 +1,58 @@
+---
+/**
+ * Base.astro — Website HQ document shell (foundation).
+ *
+ * The one layout every page wraps: <head> (SEO/meta/font) + global Astryx
+ * Neutral styles + a single <slot />. It deliberately holds NO app chrome —
+ * the dashboard AppShell (sidebar/nav) is owned by the dashboard agents and
+ * composes this layout. Keep this minimal.
+ */
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const {
+  title = 'Website HQ',
+  description = 'Self-hosted dashboard for managing a fleet of Astro sites on Cloudflare.',
+} = Astro.props;
+
+const canonical = new URL(Astro.url.pathname, Astro.site).href;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="generator" content={Astro.generator} />
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+
+    <!-- Open Graph (baseline; media agent supplies og image) -->
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+
+    <!-- Figtree — the Astryx Neutral typeface. Self-hosting is a later
+         optimization owned by the media/design-tokens agents. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+    />
+  </head>
+  <body>
+    <a class="sr-only" href="#main">Skip to content</a>
+    <slot />
+  </body>
+</html>
