@@ -14,6 +14,14 @@ export interface RuntimeEnv {
   AUTH_USERNAME?: string;
   AUTH_PASSWORD?: string;
   SESSION_SECRET?: string;
+  /** Cloudflare API token (Worker secret) — used to validate CF projects. */
+  CF_API_TOKEN?: string;
+  /** Cloudflare account id (Worker secret/var) for CF API calls. */
+  CF_ACCOUNT_ID?: string;
+  /** GitHub token (Worker secret) — used to validate GitHub repo connections. */
+  GITHUB_TOKEN?: string;
+  /** GitLab token (Worker secret) — used to validate GitLab repo connections. */
+  GITLAB_TOKEN?: string;
 }
 
 export async function getEnv(): Promise<RuntimeEnv> {

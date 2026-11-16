@@ -1,0 +1,82 @@
+---
+/**
+ * Per-site Settings section — route /sites/[site]/settings.
+ *
+ * Shows the site's real repo + Cloudflare connections (from the KV store).
+ * True empty state when a connection is missing — no mock values.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { loadSitesFromKV } from '../../../data/sites';
+import { getSiteBySlug } from '../../../lib/store';
+import { getEnv } from '../../../lib/env';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const roster = await loadSitesFromKV(env.DATA);
+const card = roster.find((s) => s.slug === slug) ?? null;
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+const site: SiteSummary = {
+  name: card?.name || slug || 'Site',
+  url: card?.url || '',
+  slug,
+  allSitesHref: '/',
+};
+---
+
+<SiteDashboardLayout site={site} title="Settings" activePage="settings">
+  <section class="panel">
+    <h2>Connections</h2>
+
+    <div class="conn-block">
+      <h3>Git repository</h3>
+      {record?.repo ? (
+        <dl>
+          <div><dt>Provider</dt><dd>{record.repo.provider}</dd></div>
+          <div><dt>Repository</dt><dd><a href={record.repo.url} target="_blank" rel="noreferrer">{record.repo.fullName} ↗</a></dd></div>
+          <div><dt>Default branch</dt><dd>{record.repo.branch}</dd></div>
+          <div><dt>Visibility</dt><dd>{record.repo.private ? 'Private' : 'Public'}</dd></div>
+          {record.repo.lastCommit && <div><dt>Last commit</dt><dd><code>{record.repo.lastCommit}</code></dd></div>}
+        </dl>
+      ) : (
+        <p class="muted">No Git repo connected.</p>
+      )}
+    </div>
+
+    <div class="conn-block">
+      <h3>Cloudflare project</h3>
+      {record?.cloudflare ? (
+        <dl>
+          <div><dt>Kind</dt><dd>{record.cloudflare.kind}</dd></div>
+          <div><dt>Project</dt><dd>{record.cloudflare.name}</dd></div>
+          <div><dt>Project id</dt><dd><code>{record.cloudflare.projectId}</code></dd></div>
+          <div><dt>Latest status</dt><dd>{record.cloudflare.status}</dd></div>
+        </dl>
+      ) : (
+        <p class="muted">No Cloudflare project connected.</p>
+      )}
+    </div>
+  </section>
+</SiteDashboardLayout>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 20px 22px;
+  }
+  .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 14px; }
+  .conn-block { padding: 14px 0; border-top: 1px solid var(--ax-border); }
+  .conn-block:first-of-type { border-top: none; padding-top: 0; }
+  .conn-block h3 { font-size: 13px; font-weight: 700; margin-bottom: 8px; color: var(--ax-text-2); }
+  dl > div { display: flex; gap: 12px; padding: 5px 0; font-size: 13.5px; }
+  dt { color: var(--ax-text-3); width: 130px; flex: none; }
+  dd { color: var(--ax-text); }
+  dd a { color: var(--ax-info); }
+  code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; }
+</style>

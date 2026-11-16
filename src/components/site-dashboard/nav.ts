@@ -31,23 +31,36 @@ const icons = {
     '<circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/>',
 } as const;
 
-/** Default nav for a per-site dashboard, matching the site-dashboard mockup. */
-export const defaultNav: NavGroup[] = [
-  {
-    items: [{ key: 'dashboard', label: 'Dashboard', href: '/', icon: icons.dashboard }],
-  },
-  {
-    label: 'Content',
-    items: [
-      { key: 'pages', label: 'Pages', href: '/pages', icon: icons.pages },
-      { key: 'posts', label: 'Blog posts', href: '/posts', icon: icons.posts },
-    ],
-  },
-  {
-    label: 'Site',
-    items: [
-      { key: 'deploys', label: 'Deploys', href: '/deploys', icon: icons.deploys },
-      { key: 'settings', label: 'Settings', href: '/settings', icon: icons.settings },
-    ],
-  },
-];
+/**
+ * Build the per-site dashboard nav with REAL, scoped hrefs
+ * (`/sites/<slug>/...`). Every link points at a route that actually exists —
+ * never a bare `/pages` etc. that would hit the raw Astro 404.
+ */
+export function buildNav(slug: string): NavGroup[] {
+  const base = `/sites/${slug}`;
+  return [
+    {
+      items: [{ key: 'dashboard', label: 'Dashboard', href: base, icon: icons.dashboard }],
+    },
+    {
+      label: 'Content',
+      items: [
+        { key: 'pages', label: 'Pages', href: `${base}/pages`, icon: icons.pages },
+        { key: 'posts', label: 'Blog posts', href: `${base}/posts`, icon: icons.posts },
+      ],
+    },
+    {
+      label: 'Site',
+      items: [
+        { key: 'deploys', label: 'Deploys', href: `${base}/deploys`, icon: icons.deploys },
+        { key: 'settings', label: 'Settings', href: `${base}/settings`, icon: icons.settings },
+      ],
+    },
+  ];
+}
+
+/**
+ * Default nav (unscoped) — retained for back-compat. Prefer {@link buildNav}
+ * so links resolve to real per-site routes under `/sites/<slug>`.
+ */
+export const defaultNav: NavGroup[] = buildNav('');

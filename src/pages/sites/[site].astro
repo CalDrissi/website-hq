@@ -32,6 +32,7 @@ const record = roster.find((s) => s.slug === slug) ?? null;
 const site: SiteSummary = {
   name: record?.name || slug || 'Site',
   url: record?.url || '',
+  slug,
   allSitesHref: '/',
 };
 

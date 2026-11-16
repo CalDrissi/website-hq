@@ -29,6 +29,10 @@ export interface Site {
   thumb?: string;
   /** User-assigned tags. */
   tags?: string[];
+  /** Connected Git repo (provider + full name), when the site is onboarded. */
+  repo?: { provider: 'github' | 'gitlab'; fullName: string; branch: string };
+  /** Connected Cloudflare project (name + latest status), when onboarded. */
+  cloudflare?: { name: string; status: string };
 }
 
 /** Per-site dashboard route for a given slug. */
@@ -95,5 +99,11 @@ export async function loadSitesFromKV(kv: unknown): Promise<Site[]> {
     lastDeploy: '—',
     visitsPerDay: '—',
     tags: r.tags,
+    repo: r.repo
+      ? { provider: r.repo.provider, fullName: r.repo.fullName, branch: r.repo.branch }
+      : undefined,
+    cloudflare: r.cloudflare
+      ? { name: r.cloudflare.name, status: r.cloudflare.status }
+      : undefined,
   }));
 }

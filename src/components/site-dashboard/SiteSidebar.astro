@@ -1,11 +1,13 @@
 ---
 // Per-site dashboard left nav. Owned by site-dashboard-ui.
 // Matches the sidebar in nimbalyst-local/mockups/site-dashboard.mockup.html (Astryx Neutral).
-import { defaultNav, type NavGroup, type NavKey } from './nav';
+import { buildNav, defaultNav, type NavGroup, type NavKey } from './nav';
 
 export interface SiteSummary {
   name: string;
   url: string;
+  /** Site slug — used to build real, scoped nav hrefs (/sites/<slug>/...). */
+  slug?: string;
   /** Thumbnail image URL for the site preview card. Optional. */
   thumb?: string;
   /** Short attention label shown over the thumb, e.g. "Deploy failed". */
@@ -20,7 +22,9 @@ interface Props {
   nav?: NavGroup[];
 }
 
-const { site, activePage = 'dashboard', nav = defaultNav } = Astro.props;
+const { site, activePage = 'dashboard', nav } = Astro.props;
+// Prefer an explicit nav; otherwise build a real scoped nav from the slug.
+const resolvedNav: NavGroup[] = nav ?? (site.slug ? buildNav(site.slug) : defaultNav);
 const allSitesHref = site.allSitesHref ?? '/';
 ---
 
@@ -40,7 +44,7 @@ const allSitesHref = site.allSitesHref ?? '/';
     </div>
   </div>
 
-  {nav.map((group) => (
+  {resolvedNav.map((group) => (
     <>
       {group.label && <div class="sep">{group.label}</div>}
       <nav class="nav">

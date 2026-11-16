@@ -1,0 +1,89 @@
+---
+/**
+ * Per-site Deploys section — route /sites/[site]/deploys.
+ *
+ * Reads live from the connected Cloudflare project (binding via the CF_API_TOKEN
+ * Worker secret). Empty until the site has a connected CF project. No mock
+ * deploys — when CF is unreachable or unconnected the page says so honestly.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { loadSitesFromKV } from '../../../data/sites';
+import { getEnv } from '../../../lib/env';
+import { connectCloudflareProject } from '../../../cloudflare/project';
+
+export const prerender = false;
+
+const ACCOUNT_ID = '2e6317da2d1dfc46378b391151b150ce';
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const roster = await loadSitesFromKV(env.DATA);
+const record = roster.find((s) => s.slug === slug) ?? null;
+
+const site: SiteSummary = {
+  name: record?.name || slug || 'Site',
+  url: record?.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+// Re-read the live status from Cloudflare when the site has a connected project.
+let liveStatus: string | null = null;
+let cfError: string | null = null;
+if (record?.cloudflare?.name) {
+  const result = await connectCloudflareProject(
+    record.cloudflare.name,
+    env.CF_ACCOUNT_ID || ACCOUNT_ID,
+    env.CF_API_TOKEN,
+  );
+  if (result.ok) liveStatus = result.project.status;
+  else cfError = result.error;
+}
+---
+
+<SiteDashboardLayout site={site} title="Deploys" activePage="deploys">
+  <section class="panel">
+    <h2>Deploys</h2>
+    {!record?.cloudflare ? (
+      <p class="muted">
+        No Cloudflare project connected. Connect this site to a Cloudflare Pages
+        project or Worker to see its deploy history.
+      </p>
+    ) : (
+      <div>
+        <div class="row">
+          <span class="k">Project</span>
+          <span class="v">{record.cloudflare.name} ({record.cloudflare.kind})</span>
+        </div>
+        <div class="row">
+          <span class="k">Latest status</span>
+          <span class="v">
+            {liveStatus ?? record.cloudflare.status}
+            {liveStatus && liveStatus !== record.cloudflare.status && <em> (live)</em>}
+          </span>
+        </div>
+        {cfError && <p class="err">Cloudflare: {cfError}</p>}
+        {(!liveStatus || liveStatus === 'none') && !cfError && (
+          <p class="muted">No deployments recorded for this project yet.</p>
+        )}
+      </div>
+    )}
+  </section>
+</SiteDashboardLayout>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 20px 22px;
+  }
+  .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 12px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .row { display: flex; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--ax-border); font-size: 13.5px; }
+  .row:last-of-type { border-bottom: none; }
+  .k { color: var(--ax-text-3); width: 120px; flex: none; }
+  .v { color: var(--ax-text); font-weight: 500; }
+  .err { color: var(--ax-error); font-size: 13px; margin-top: 10px; }
+</style>

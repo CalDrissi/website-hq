@@ -1,0 +1,58 @@
+---
+/**
+ * Per-site Pages section — route /sites/[site]/pages.
+ *
+ * Real route (the sidebar links here) with a TRUE EMPTY STATE: content pages
+ * are sourced from the connected repo's Astro/Keystatic content once that
+ * pipeline is wired. Until then this shows an honest empty state — never mock
+ * pages.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { loadSitesFromKV } from '../../../data/sites';
+import { getEnv } from '../../../lib/env';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const roster = await loadSitesFromKV(env.DATA);
+const record = roster.find((s) => s.slug === slug) ?? null;
+
+const site: SiteSummary = {
+  name: record?.name || slug || 'Site',
+  url: record?.url || '',
+  slug,
+  allSitesHref: '/',
+};
+---
+
+<SiteDashboardLayout site={site} title="Pages" activePage="pages">
+  <section class="panel">
+    <h2>Pages</h2>
+    {record?.repo ? (
+      <p class="muted">
+        No pages indexed yet. Content pages are read from the connected repo
+        <strong>{record.repo.fullName}</strong> ({record.repo.branch}). Editing
+        commits back to the repo once the content pipeline runs.
+      </p>
+    ) : (
+      <p class="muted">
+        No repo connected. Connect this site to a Git repo to manage its content
+        pages.
+      </p>
+    )}
+  </section>
+</SiteDashboardLayout>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 20px 22px;
+  }
+  .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+</style>

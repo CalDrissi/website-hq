@@ -40,45 +40,16 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
       {down > 0 && <span><span class="dot down"></span>{down} down</span>}
     </div>
     <div class="grow"></div>
-    <button class="btn primary" id="add-site-btn" title="Add site" aria-label="Add site">+</button>
+    <a class="btn primary add-link" href="/sites/new" title="Add website" aria-label="Add website">+</a>
   </header>
 
   {error && <p class="error-banner" role="alert">{error}</p>}
 
   <FleetGrid sites={sites} />
-
-  <!-- Add site dialog -->
-  <dialog id="add-site-dialog" class="dialog">
-    <form method="post" action="/api/sites" class="dialog-form">
-      <h2>Add website</h2>
-      <label>
-        <span>Name</span>
-        <input name="name" type="text" placeholder="Acme Blog" required autofocus />
-      </label>
-      <label>
-        <span>Domain / URL</span>
-        <input name="url" type="text" placeholder="https://acme.com" required />
-      </label>
-      <div class="dialog-actions">
-        <button type="button" class="btn ghost" id="add-site-cancel">Cancel</button>
-        <button type="submit" class="btn primary wide">Add site</button>
-      </div>
-    </form>
-  </dialog>
 </FleetLayout>
 
 <script is:inline>
   (function () {
-    const dialog = document.getElementById('add-site-dialog');
-    const openBtn = document.getElementById('add-site-btn');
-    const cancelBtn = document.getElementById('add-site-cancel');
-    if (dialog && openBtn) {
-      openBtn.addEventListener('click', () => dialog.showModal());
-    }
-    if (dialog && cancelBtn) {
-      cancelBtn.addEventListener('click', () => dialog.close());
-    }
-
     // Inline "add tag" on each site card.
     document.querySelectorAll('[data-add-tag]').forEach((el) => {
       el.addEventListener('click', async (e) => {
@@ -151,6 +122,12 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
     font-weight: 600;
     cursor: pointer;
     transition: background .125s;
+  }
+  .add-link {
+    display: inline-grid;
+    place-items: center;
+    text-decoration: none;
+    line-height: 1;
   }
   .btn.primary {
     background: var(--ax-accent);

@@ -14,6 +14,34 @@
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 
+/** The validated Git repo a managed site's source lives in. */
+export interface StoredRepo {
+  /** 'github' | 'gitlab'. */
+  provider: 'github' | 'gitlab';
+  /** `owner/repo` (GitHub) or full namespace path (GitLab). */
+  fullName: string;
+  /** Default branch reported by the provider. */
+  branch: string;
+  /** Web URL of the repo. */
+  url: string;
+  /** True when the repo is private. */
+  private: boolean;
+  /** Short SHA of the latest commit on the default branch, when known. */
+  lastCommit?: string;
+}
+
+/** The validated Cloudflare project a managed site deploys to. */
+export interface StoredCloudflare {
+  /** 'pages' | 'worker'. */
+  kind: 'pages' | 'worker';
+  /** Cloudflare project/service id (Pages id, or the worker's script name). */
+  projectId: string;
+  /** Cloudflare project/service name. */
+  name: string;
+  /** Latest deploy state (normalized), e.g. 'live' | 'building' | 'none'. */
+  status: string;
+}
+
 export interface StoredSite {
   /** URL-safe slug; also the per-site dashboard route segment + stable id. */
   slug: string;
@@ -25,6 +53,10 @@ export interface StoredSite {
   tags: string[];
   /** ISO creation timestamp. */
   createdAt: string;
+  /** Validated Git repo connection (required for a fully managed site). */
+  repo?: StoredRepo;
+  /** Validated Cloudflare project connection (required for a managed site). */
+  cloudflare?: StoredCloudflare;
 }
 
 const SITES_KEY = 'sites';
@@ -67,6 +99,8 @@ function normalize(s: Partial<StoredSite>): StoredSite {
     url: String(s.url ?? ''),
     tags: Array.isArray(s.tags) ? s.tags.map(String) : [],
     createdAt: String(s.createdAt ?? new Date().toISOString()),
+    repo: s.repo,
+    cloudflare: s.cloudflare,
   };
 }
 
@@ -123,6 +157,70 @@ export async function createSite(
     url,
     tags: [],
     createdAt: new Date().toISOString(),
+  };
+  sites.push(site);
+  await writeAll(kv, sites);
+  return site;
+}
+
+export interface CreateConnectedSiteInput {
+  name: string;
+  url: string;
+  repo: StoredRepo;
+  cloudflare: StoredCloudflare;
+}
+
+/**
+ * Create a FULLY CONNECTED site — the real onboarding path. Both a validated
+ * Git repo and a validated Cloudflare project are REQUIRED; a site cannot be
+ * persisted without them. The caller (the onboarding API) is responsible for
+ * validating those connections against the real provider APIs before calling
+ * this; here we enforce their presence as a last-line guard and persist.
+ */
+export async function createConnectedSite(
+  kv: KVNamespace | undefined,
+  input: CreateConnectedSiteInput,
+): Promise<StoredSite> {
+  if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
+  const name = (input.name ?? '').trim();
+  const url = (input.url ?? '').trim();
+  if (!name) throw new StoreError('Name is required.');
+  if (!input.repo || !input.repo.fullName) {
+    throw new StoreError('A validated Git repo connection is required.');
+  }
+  if (!input.cloudflare || !input.cloudflare.projectId) {
+    throw new StoreError('A validated Cloudflare project connection is required.');
+  }
+
+  const sites = await listSites(kv);
+
+  // Derive a base slug from the name; fall back to the repo name, then url host.
+  let base = slugify(name);
+  if (!base) base = slugify(input.repo.fullName.split('/').pop() ?? '');
+  if (!base && url) {
+    try {
+      base = slugify(new URL(url.includes('://') ? url : `https://${url}`).hostname);
+    } catch {
+      base = '';
+    }
+  }
+  if (!base) base = 'site';
+
+  let slug = base;
+  let n = 2;
+  const taken = new Set(sites.map((s) => s.slug));
+  while (taken.has(slug)) {
+    slug = `${base}-${n++}`;
+  }
+
+  const site: StoredSite = {
+    slug,
+    name,
+    url: url || input.repo.url,
+    tags: [],
+    createdAt: new Date().toISOString(),
+    repo: input.repo,
+    cloudflare: input.cloudflare,
   };
   sites.push(site);
   await writeAll(kv, sites);

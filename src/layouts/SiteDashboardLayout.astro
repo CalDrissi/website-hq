@@ -10,17 +10,19 @@
 import '../styles/tokens.stub.css';
 import SiteSidebar, { type SiteSummary } from '../components/site-dashboard/SiteSidebar.astro';
 import SiteHeader from '../components/site-dashboard/SiteHeader.astro';
-import type { NavKey } from '../components/site-dashboard/nav';
+import type { NavGroup, NavKey } from '../components/site-dashboard/nav';
 
 interface Props {
   site: SiteSummary;
   title: string;
   activePage?: NavKey;
+  /** Scoped per-site nav (buildNav(slug)) so links resolve to real routes. */
+  nav?: NavGroup[];
   /** Browser tab / document title. Defaults to "<site> · <title>". */
   documentTitle?: string;
 }
 
-const { site, title, activePage = 'dashboard', documentTitle } = Astro.props;
+const { site, title, activePage = 'dashboard', nav, documentTitle } = Astro.props;
 const docTitle = documentTitle ?? `${site.name} · ${title}`;
 ---
 
@@ -39,7 +41,7 @@ const docTitle = documentTitle ?? `${site.name} · ${title}`;
   </head>
   <body>
     <div class="shell">
-      <SiteSidebar site={site} activePage={activePage} />
+      <SiteSidebar site={site} activePage={activePage} nav={nav} />
       <main class="main">
         <SiteHeader title={title}>
           <slot name="header-actions" slot="actions" />

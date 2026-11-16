@@ -1,0 +1,348 @@
+---
+/**
+ * Add website — multi-step onboarding wizard (route /sites/new).
+ *
+ * A "website" in Website HQ is a real managed Astro site, so it cannot be added
+ * without connecting + VALIDATING (a) its Git repo and (b) its Cloudflare
+ * project. This page walks:
+ *   1. Name
+ *   2. Connect Git repo   → POST /api/connect/repo       (validates, returns meta)
+ *   3. Connect Cloudflare → POST /api/connect/cloudflare (validates, returns meta)
+ *   4. Review & create    → POST /api/sites              (re-validates + persists)
+ *
+ * No step can be faked: validation is server-side against the real provider
+ * APIs, and the final POST re-validates before persisting. Missing provider
+ * tokens surface a clear "connect a token first" state (never a fake success).
+ */
+import '../../styles/tokens.css';
+
+export const prerender = false;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Add website · Website HQ</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main class="wrap">
+      <a class="back" href="/">← All sites</a>
+
+      <div class="card">
+        <header class="wiz-head">
+          <h1>Add website</h1>
+          <ol class="steps">
+            <li data-step-dot="1" class="on">Name</li>
+            <li data-step-dot="2">Git repo</li>
+            <li data-step-dot="3">Cloudflare</li>
+            <li data-step-dot="4">Review</li>
+          </ol>
+        </header>
+
+        <!-- Step 1: Name -->
+        <section data-step="1" class="step">
+          <label>
+            <span>Website name</span>
+            <input id="name" type="text" placeholder="Name this website" autofocus />
+          </label>
+          <div class="actions">
+            <button class="btn primary" id="to-2">Next: connect repo →</button>
+          </div>
+        </section>
+
+        <!-- Step 2: Git repo -->
+        <section data-step="2" class="step hidden">
+          <div class="field">
+            <span class="flabel">Git provider</span>
+            <div class="seg">
+              <button type="button" class="seg-btn on" data-provider="github">GitHub</button>
+              <button type="button" class="seg-btn" data-provider="gitlab">GitLab</button>
+            </div>
+          </div>
+          <label>
+            <span>Repository</span>
+            <input id="repo" type="text" placeholder="owner/repo or repo URL" />
+          </label>
+          <div id="repo-msg" class="msg hidden"></div>
+          <div id="repo-ok" class="result hidden"></div>
+          <div class="actions">
+            <button class="btn ghost" data-back="1">← Back</button>
+            <button class="btn primary" id="validate-repo">Validate repo</button>
+            <button class="btn primary hidden" id="to-3">Next: Cloudflare →</button>
+          </div>
+        </section>
+
+        <!-- Step 3: Cloudflare -->
+        <section data-step="3" class="step hidden">
+          <label>
+            <span>Cloudflare project (Pages or Worker) name</span>
+            <input id="cfproject" type="text" placeholder="cloudflare-project-name" />
+          </label>
+          <div id="cf-msg" class="msg hidden"></div>
+          <div id="cf-ok" class="result hidden"></div>
+          <div class="actions">
+            <button class="btn ghost" data-back="2">← Back</button>
+            <button class="btn primary" id="validate-cf">Validate project</button>
+            <button class="btn primary hidden" id="to-4">Next: review →</button>
+          </div>
+        </section>
+
+        <!-- Step 4: Review & create -->
+        <section data-step="4" class="step hidden">
+          <div class="review" id="review"></div>
+          <div id="create-msg" class="msg hidden"></div>
+          <div class="actions">
+            <button class="btn ghost" data-back="3">← Back</button>
+            <button class="btn primary" id="create">Create website</button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script is:inline>
+      (function () {
+        const state = { name: '', provider: 'github', repo: null, cf: null };
+
+        const $ = (s) => document.querySelector(s);
+        const steps = Array.from(document.querySelectorAll('[data-step]'));
+        const dots = Array.from(document.querySelectorAll('[data-step-dot]'));
+
+        function show(n) {
+          steps.forEach((el) => el.classList.toggle('hidden', el.getAttribute('data-step') !== String(n)));
+          dots.forEach((el) => el.classList.toggle('on', Number(el.getAttribute('data-step-dot')) <= n));
+          const focusable = $(`[data-step="${n}"] input, [data-step="${n}"] button`);
+          if (focusable) focusable.focus();
+        }
+
+        function setMsg(el, text, kind) {
+          el.textContent = text;
+          el.className = 'msg ' + (kind || '');
+          el.classList.remove('hidden');
+        }
+        function hide(el) { el.classList.add('hidden'); }
+
+        // Step 1 -> 2
+        $('#to-2').addEventListener('click', () => {
+          const name = $('#name').value.trim();
+          if (!name) { $('#name').focus(); return; }
+          state.name = name;
+          show(2);
+        });
+
+        // Back buttons
+        document.querySelectorAll('[data-back]').forEach((b) =>
+          b.addEventListener('click', () => show(Number(b.getAttribute('data-back')))),
+        );
+
+        // Provider toggle
+        document.querySelectorAll('.seg-btn').forEach((b) =>
+          b.addEventListener('click', () => {
+            document.querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('on'));
+            b.classList.add('on');
+            state.provider = b.getAttribute('data-provider');
+            // Reset repo validation when provider changes.
+            state.repo = null;
+            hide($('#repo-ok'));
+            $('#to-3').classList.add('hidden');
+            $('#validate-repo').classList.remove('hidden');
+          }),
+        );
+
+        // Step 2: validate repo
+        $('#validate-repo').addEventListener('click', async () => {
+          const repo = $('#repo').value.trim();
+          if (!repo) { $('#repo').focus(); return; }
+          const btn = $('#validate-repo');
+          btn.disabled = true; btn.textContent = 'Validating…';
+          hide($('#repo-ok'));
+          try {
+            const res = await fetch('/api/connect/repo', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ provider: state.provider, repo }),
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+              state.repo = { provider: state.provider, input: repo, meta: data.repo };
+              const m = data.repo;
+              $('#repo-ok').innerHTML =
+                '<strong>' + m.fullName + '</strong> · ' + m.branch +
+                ' · ' + (m.private ? 'private' : 'public') +
+                (m.lastCommit ? ' · ' + m.lastCommit : '');
+              $('#repo-ok').classList.remove('hidden');
+              hide($('#repo-msg'));
+              btn.classList.add('hidden');
+              $('#to-3').classList.remove('hidden');
+            } else if (res.status === 409 && data.needsToken) {
+              setMsg($('#repo-msg'), data.error, 'warn');
+            } else {
+              setMsg($('#repo-msg'), data.error || 'Could not validate the repo.', 'err');
+            }
+          } catch (e) {
+            setMsg($('#repo-msg'), 'Network error: ' + e.message, 'err');
+          } finally {
+            btn.disabled = false; if (!btn.classList.contains('hidden')) btn.textContent = 'Validate repo';
+          }
+        });
+
+        $('#to-3').addEventListener('click', () => show(3));
+
+        // Step 3: validate Cloudflare project
+        $('#validate-cf').addEventListener('click', async () => {
+          const project = $('#cfproject').value.trim();
+          if (!project) { $('#cfproject').focus(); return; }
+          const btn = $('#validate-cf');
+          btn.disabled = true; btn.textContent = 'Validating…';
+          hide($('#cf-ok'));
+          try {
+            const res = await fetch('/api/connect/cloudflare', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ project }),
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+              state.cf = { input: project, meta: data.project };
+              const p = data.project;
+              $('#cf-ok').innerHTML =
+                '<strong>' + p.name + '</strong> · ' + p.kind + ' · ' + p.status +
+                ' · id ' + p.projectId;
+              $('#cf-ok').classList.remove('hidden');
+              hide($('#cf-msg'));
+              btn.classList.add('hidden');
+              $('#to-4').classList.remove('hidden');
+            } else if (res.status === 409 && data.needsToken) {
+              setMsg($('#cf-msg'), data.error, 'warn');
+            } else {
+              setMsg($('#cf-msg'), data.error || 'Could not validate the project.', 'err');
+            }
+          } catch (e) {
+            setMsg($('#cf-msg'), 'Network error: ' + e.message, 'err');
+          } finally {
+            btn.disabled = false; if (!btn.classList.contains('hidden')) btn.textContent = 'Validate project';
+          }
+        });
+
+        $('#to-4').addEventListener('click', () => {
+          const r = state.repo.meta, c = state.cf.meta;
+          $('#review').innerHTML =
+            '<div class="rrow"><span>Name</span><b>' + state.name + '</b></div>' +
+            '<div class="rrow"><span>Repo</span><b>' + state.repo.provider + ': ' + r.fullName + ' (' + r.branch + ')</b></div>' +
+            '<div class="rrow"><span>Cloudflare</span><b>' + c.name + ' · ' + c.kind + ' · ' + c.status + '</b></div>';
+          show(4);
+        });
+
+        // Step 4: create
+        $('#create').addEventListener('click', async () => {
+          const btn = $('#create');
+          btn.disabled = true; btn.textContent = 'Creating…';
+          try {
+            const res = await fetch('/api/sites', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                name: state.name,
+                provider: state.repo.provider,
+                repo: state.repo.input,
+                cfProject: state.cf.input,
+              }),
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+              window.location.href = '/sites/' + data.site.slug;
+            } else {
+              setMsg($('#create-msg'), data.error || 'Failed to create website.', 'err');
+              btn.disabled = false; btn.textContent = 'Create website';
+            }
+          } catch (e) {
+            setMsg($('#create-msg'), 'Network error: ' + e.message, 'err');
+            btn.disabled = false; btn.textContent = 'Create website';
+          }
+        });
+      })();
+    </script>
+
+    <style>
+      .wrap { max-width: 560px; margin: 0 auto; padding: 36px 20px 60px; }
+      .back { color: var(--ax-text-3); font-size: 13px; display: inline-block; margin-bottom: 16px; }
+      .back:hover { color: var(--ax-text-2); }
+      body { background: var(--ax-bg); }
+
+      .card {
+        background: var(--ax-surface);
+        border: 1px solid var(--ax-border);
+        border-radius: var(--ax-r-box);
+        box-shadow: var(--ax-shadow-med);
+        padding: 26px 26px 24px;
+      }
+      .wiz-head h1 { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }
+      .steps {
+        display: flex; gap: 8px; margin: 14px 0 22px; padding: 0; list-style: none;
+        font-size: 12px; color: var(--ax-text-3);
+      }
+      .steps li {
+        flex: 1; text-align: center; padding: 6px 4px;
+        border-top: 2px solid var(--ax-border); font-weight: 500;
+      }
+      .steps li.on { color: var(--ax-text); border-top-color: var(--ax-accent); }
+
+      .step { display: flex; flex-direction: column; gap: 14px; }
+      .step.hidden, .hidden { display: none; }
+
+      label, .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+      .flabel { font-size: 13px; color: var(--ax-text-2); }
+      input {
+        height: 40px; padding: 0 12px;
+        border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+        background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 14px;
+      }
+      input:focus-visible { outline: 2px solid var(--ax-accent); outline-offset: 1px; }
+
+      .seg { display: flex; gap: 8px; }
+      .seg-btn {
+        flex: 1; height: 38px; border: 1px solid var(--ax-border);
+        border-radius: var(--ax-r-el); background: var(--ax-bg);
+        color: var(--ax-text-2); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+      }
+      .seg-btn.on { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+
+      .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+      .btn {
+        height: 40px; padding: 0 16px; border-radius: var(--ax-r-el);
+        border: 1px solid var(--ax-border); background: var(--ax-surface);
+        color: var(--ax-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+        transition: background .125s;
+      }
+      .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+      .btn.primary:hover { background: #333; }
+      .btn.ghost { color: var(--ax-text-2); }
+      .btn:disabled { opacity: .6; cursor: default; }
+
+      .msg { font-size: 13px; border-radius: var(--ax-r-el); padding: 9px 11px; line-height: 1.45; }
+      .msg.err { background: color-mix(in srgb, var(--ax-error) 10%, transparent); color: var(--ax-error); border: 1px solid var(--ax-error); }
+      .msg.warn { background: color-mix(in srgb, #e6b400 14%, transparent); color: var(--ax-on-warning); border: 1px solid #e6b400; }
+
+      .result {
+        font-size: 13px; color: var(--ax-text);
+        background: color-mix(in srgb, var(--ax-success) 10%, transparent);
+        border: 1px solid color-mix(in srgb, var(--ax-success) 45%, transparent);
+        border-radius: var(--ax-r-el); padding: 9px 11px;
+      }
+      .result strong { color: var(--ax-text); }
+
+      .review { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--ax-border); border-radius: var(--ax-r-el); overflow: hidden; }
+      .rrow { display: flex; justify-content: space-between; gap: 16px; padding: 11px 13px; font-size: 13.5px; border-bottom: 1px solid var(--ax-border); }
+      .rrow:last-child { border-bottom: none; }
+      .rrow span { color: var(--ax-text-3); }
+      .rrow b { color: var(--ax-text); text-align: right; }
+    </style>
+  </body>
+</html>
