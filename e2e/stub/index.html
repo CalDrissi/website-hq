@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Website HQ</title>
+  <!--
+    Local fleet-screen STUB for the Playwright E2E harness.
+    Mirrors the structural contract of hq-dashboard.mockup.html
+    (title / h1 "All sites" / .sidebar > nav.side / .grid > .card) and the
+    Astryx Neutral tokens (light, Figtree, near-black primary, radii 6/10/12),
+    so the base test also smoke-checks the visual tokens. Replaced by the real
+    fleet-ui once app-infra + fleet-ui merge.
+  -->
+  <style>
+    :root {
+      --font: "Figtree", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --bg: #f6f6f5;
+      --surface: #ffffff;
+      --primary: #1a1a1a;
+      --muted: #6b6b6b;
+      --border: #e4e4e2;
+      --ok: #2f8f5b;
+      --amber: #c9881f;
+      --red: #c0392b;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--primary);
+      -webkit-font-smoothing: antialiased;
+    }
+    .app { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
+    .sidebar {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+    }
+    .sidebar .brand { font-weight: 700; font-size: 15px; margin-bottom: 24px; }
+    nav.side { display: flex; flex-direction: column; gap: 4px; }
+    nav.side a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 14px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+    }
+    nav.side a[aria-current="page"] { background: var(--bg); color: var(--primary); font-weight: 600; }
+    main { padding: 28px 32px; }
+    h1 { font-size: 22px; font-weight: 700; margin: 0 0 20px; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      border-left: 3px solid var(--ok);
+    }
+    .card.amber { border-left-color: var(--amber); }
+    .card.red { border-left-color: var(--red); }
+    .card h2 { font-size: 15px; font-weight: 600; margin: 0 0 4px; }
+    .card .domain { font-size: 13px; color: var(--muted); margin: 0 0 12px; }
+    .card .status {
+      display: inline-block;
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: var(--radius-md);
+      background: var(--bg);
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">Website HQ</div>
+      <nav class="side">
+        <a href="/" aria-current="page">All sites</a>
+        <a href="/deploys">Deploys</a>
+        <a href="/settings">Settings</a>
+      </nav>
+    </aside>
+    <main>
+      <h1>All sites</h1>
+      <section class="grid" aria-label="Sites">
+        <article class="card"><h2>nimbalyst.com</h2><p class="domain">nimbalyst.com</p><span class="status">Live</span></article>
+        <article class="card amber"><h2>astryx.io</h2><p class="domain">astryx.io</p><span class="status">Building</span></article>
+        <article class="card"><h2>vibesiptv.com</h2><p class="domain">vibesiptv.com</p><span class="status">Live</span></article>
+        <article class="card red"><h2>5kiptv.net</h2><p class="domain">5kiptv.net</p><span class="status">Error</span></article>
+        <article class="card"><h2>orca-labs.dev</h2><p class="domain">orca-labs.dev</p><span class="status">Live</span></article>
+        <article class="card amber"><h2>figtree.studio</h2><p class="domain">figtree.studio</p><span class="status">Queued</span></article>
+        <article class="card"><h2>neutral.design</h2><p class="domain">neutral.design</p><span class="status">Live</span></article>
+        <article class="card"><h2>website-hq.app</h2><p class="domain">website-hq.app</p><span class="status">Live</span></article>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
