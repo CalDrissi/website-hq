@@ -17,8 +17,12 @@
   ]
 
   // --- Bindings added by downstream agents (placeholders, keep commented) ---
+  // data-d1: run `wrangler d1 create website-hq`, paste the returned id, then
+  // uncomment to bind `env.DB`. Schema lives in migrations/0001_init.sql.
+  // Left commented so deploy succeeds before the DB exists; routes render a
+  // true empty state until the binding is live.
   // "d1_databases": [
-  //   { "binding": "DB", "database_name": "website-hq", "database_id": "<set-by-data-d1>" }
+  //   { "binding": "DB", "database_name": "website-hq", "database_id": "<run: wrangler d1 create website-hq>", "migrations_dir": "migrations" }
   // ],
   // "r2_buckets": [
   //   { "binding": "MEDIA", "bucket_name": "website-hq-media" }
