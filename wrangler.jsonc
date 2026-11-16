@@ -10,7 +10,11 @@
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
     "enabled": true
-  }
+  },
+  // Custom domain on the virtusoperandi.com zone — wrangler attaches it + creates the proxied DNS record.
+  "routes": [
+    { "pattern": "websites.virtusoperandi.com", "custom_domain": true }
+  ]
 
   // --- Bindings added by downstream agents (placeholders, keep commented) ---
   // "d1_databases": [

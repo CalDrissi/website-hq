@@ -14,3 +14,4 @@ agent-keys.local.env
 # agent-local bootstrap artifacts (MCP wiring + per-agent key + SOP copy)
 .mcp.json
 .agent-sop.md
+cloudflare.local.env
