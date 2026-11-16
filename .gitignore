@@ -9,3 +9,7 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# per-agent bootstrap artifacts (carry local MCP keys / SOP copy) — never commit
+.mcp.json
+.agent-sop.md

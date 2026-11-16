@@ -1,0 +1,34 @@
+---
+import type { Site } from '../data/sites';
+import SiteCard from './SiteCard.astro';
+
+interface Props {
+  sites: Site[];
+}
+
+const { sites } = Astro.props;
+---
+
+{sites.length === 0 ? (
+  <p class="empty">No sites yet. Add your first site to get started.</p>
+) : (
+  <div class="grid" role="list">
+    {sites.map((site) => (
+      <div role="listitem">
+        <SiteCard site={site} />
+      </div>
+    ))}
+  </div>
+)}
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 18px;
+  }
+  .empty {
+    color: var(--ax-text-3);
+    padding: 40px 0;
+  }
+</style>

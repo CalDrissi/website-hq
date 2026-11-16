@@ -1,0 +1,78 @@
+---
+// Fleet overview — responsive grid of site cards, each linking to its
+// per-site dashboard. Owned by the fleet-ui agent.
+import FleetLayout from '../layouts/FleetLayout.astro';
+import FleetGrid from '../components/FleetGrid.astro';
+import { sites } from '../data/sites';
+
+const total = sites.length;
+const down = sites.filter((s) => s.status === 'down').length;
+const warning = sites.filter((s) => s.status === 'warning').length;
+const healthy = total - down - warning;
+---
+
+<FleetLayout title="All sites · Website HQ" siteCount={total}>
+  <header class="topbar">
+    <h1>All sites</h1>
+    <div class="summary" aria-label="Fleet health summary">
+      <span><span class="dot healthy"></span>{healthy} healthy</span>
+      {warning > 0 && <span><span class="dot warning"></span>{warning} warning</span>}
+      {down > 0 && <span><span class="dot down"></span>{down} down</span>}
+    </div>
+    <div class="grow"></div>
+    <button class="btn primary" title="Add site" aria-label="Add site">+</button>
+  </header>
+
+  <FleetGrid sites={sites} />
+</FleetLayout>
+
+<style>
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 28px;
+  }
+  .topbar h1 {
+    font-size: 24px;
+    font-weight: 700;
+    letter-spacing: -.01em;
+  }
+  .summary {
+    display: flex;
+    gap: 16px;
+    margin-left: 8px;
+    color: var(--ax-text-3);
+    font-size: 13px;
+  }
+  .summary span { display: inline-flex; align-items: center; gap: 6px; }
+  .grow { flex: 1; }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.healthy { background: var(--ax-success); }
+  .dot.warning { background: #e6b400; }
+  .dot.down { background: var(--ax-error); }
+
+  .btn {
+    min-width: 34px;
+    height: 34px;
+    border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border);
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font-size: 20px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .125s;
+  }
+  .btn.primary {
+    background: var(--ax-accent);
+    border-color: var(--ax-accent);
+    color: #fff;
+  }
+  .btn.primary:hover { background: #333; }
+
+  @media (max-width: 760px) {
+    .summary { display: none; }
+  }
+</style>

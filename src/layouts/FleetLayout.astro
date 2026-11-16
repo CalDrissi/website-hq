@@ -1,0 +1,116 @@
+---
+// LOCAL STUB app shell (sidebar + topbar) for the fleet overview.
+// app-infra owns the canonical AppShell/layout; this exists only so the fleet
+// screen renders standalone. On merge, re-slot the fleet overview into the real
+// shell and delete this file.
+import '../styles/tokens.css';
+
+interface Props {
+  title?: string;
+  siteCount?: number;
+}
+
+const { title = 'Website HQ', siteCount } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">Website HQ</div>
+        <nav class="side">
+          <a href="/" class="active" aria-current="page">
+            All sites {siteCount != null && <span class="n">{siteCount}</span>}
+          </a>
+        </nav>
+        <div class="side-label">Tags <span class="add" title="New tag">+</span></div>
+        <nav class="side">
+          <a href="#"><span class="tag"></span>IPTV <span class="n">14</span></a>
+          <a href="#"><span class="tag"></span>Europe <span class="n">8</span></a>
+          <a href="#"><span class="tag"></span>North America <span class="n">5</span></a>
+          <a href="#"><span class="tag"></span>Clients <span class="n">6</span></a>
+          <a href="#"><span class="tag"></span>Testing <span class="n">4</span></a>
+        </nav>
+      </aside>
+
+      <main class="wrap">
+        <slot />
+      </main>
+    </div>
+  </body>
+</html>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    min-height: 100vh;
+  }
+  .sidebar {
+    background: var(--ax-bg);
+    border-right: 1px solid var(--ax-border);
+    padding: 20px 12px;
+  }
+  .brand { padding: 4px 10px 24px; font-weight: 600; font-size: 15px; }
+  .side-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--ax-text-3);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    padding: 18px 10px 8px;
+  }
+  .side-label .add { font-size: 16px; text-transform: none; cursor: pointer; }
+  .side a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: var(--ax-r-el);
+    color: var(--ax-text-2);
+    text-decoration: none;
+  }
+  .side a:hover { background: var(--ax-hover); color: var(--ax-text); }
+  .side a.active {
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--ax-border), 0 1px 2px rgba(0, 0, 0, .05);
+  }
+  .side a .n { margin-left: auto; color: var(--ax-text-3); font-size: 12px; }
+  .tag {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    flex: none;
+    border: 1.5px solid #b5b5b5;
+  }
+
+  .wrap {
+    padding: 40px 32px;
+    max-width: 1180px;
+    width: 100%;
+  }
+
+  @media (max-width: 760px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      border-right: 0;
+      border-bottom: 1px solid var(--ax-border);
+    }
+    .wrap { padding: 24px 20px; }
+  }
+</style>
