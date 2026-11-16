@@ -1,0 +1,6 @@
+---
+// A parameterized route with no backing content collection. The engine keeps
+// it as a single "dynamic" placeholder node rather than inventing concrete URLs.
+const { tag } = Astro.params;
+---
+<h1>Tag: {tag}</h1>
