@@ -9,3 +9,7 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+# agent-local bootstrap artifacts (contain secrets / are per-agent)
+.mcp.json
+.agent-sop.md
+sites.json
