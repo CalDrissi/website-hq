@@ -1,0 +1,22 @@
+{
+  "_comment": "Website HQ agent fleet recipe. Each agent = own Orca environment (container) + worktree agent/<name>. Baseline toolkit (graphify + OpenViking + SOP) is implicit for all; role tools listed per agent.",
+  "baseline": ["graphify-mcp", "openviking-mcp", "git", "node", "pnpm", "SOP"],
+  "agents": [
+    { "name": "env-warden",            "group": "Ops",          "branch": "agent/env-warden",            "tools": ["docker", "health-probes"] },
+    { "name": "design-tokens",         "group": "Foundation",   "branch": "agent/design-tokens",         "tools": ["astryx-css"] },
+    { "name": "ui-primitives",         "group": "Foundation",   "branch": "agent/ui-primitives",         "tools": ["components"] },
+    { "name": "app-infra",             "group": "Foundation",   "branch": "agent/app-infra",             "tools": ["astro", "@astrojs/cloudflare", "wrangler"] },
+    { "name": "fleet-ui",              "group": "Dashboard",    "branch": "agent/fleet-ui",              "tools": ["astro", "react"] },
+    { "name": "site-dashboard-ui",     "group": "Dashboard",    "branch": "agent/site-dashboard-ui",     "tools": ["astro", "react"] },
+    { "name": "sitemap-engine",        "group": "Sitemap",      "branch": "agent/sitemap-engine",        "tools": ["ast", "astro-routes", "content-collections"] },
+    { "name": "sitemap-diagram",       "group": "Sitemap",      "branch": "agent/sitemap-diagram",       "tools": ["react-flow"] },
+    { "name": "data-d1",               "group": "Backend",      "branch": "agent/data-d1",               "tools": ["wrangler", "d1"] },
+    { "name": "github-integration",    "group": "Integrations", "branch": "agent/github-integration",    "tools": ["gh", "octokit"] },
+    { "name": "cloudflare-integration","group": "Integrations", "branch": "agent/cloudflare-integration","tools": ["wrangler", "cloudflare-api"] },
+    { "name": "content-layer",         "group": "Content",      "branch": "agent/content-layer",         "tools": ["keystatic"] },
+    { "name": "qa-verify",             "group": "Quality",      "branch": "agent/qa-verify",             "tools": ["build", "lint"] },
+    { "name": "code-review-gate",      "group": "Quality",      "branch": "agent/code-review-gate",      "tools": ["kodus"] },
+    { "name": "e2e-engine",            "group": "Quality",      "branch": "agent/e2e-engine",            "tools": ["playwright"] },
+    { "name": "e2e-journeys",          "group": "Quality",      "branch": "agent/e2e-journeys",          "tools": ["playwright"] }
+  ]
+}
