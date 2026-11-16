@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
 import react from '@astrojs/react';
+import mdx from '@astrojs/mdx';
 import keystatic from '@keystatic/astro';
 
 // Website HQ — app foundation.
@@ -18,5 +19,6 @@ export default defineConfig({
     imageService: 'compile',
   }),
   // react() must come before keystatic() — Keystatic's admin UI is a React island.
-  integrations: [react(), keystatic()],
+  // mdx() enables the .mdx content collection entries (pages/posts).
+  integrations: [react(), mdx(), keystatic()],
 });
