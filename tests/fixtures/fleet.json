@@ -1,0 +1,55 @@
+{
+  "sites": [
+    {
+      "id": "site-1",
+      "name": "Site 1",
+      "url": "site-1.example",
+      "status": "green",
+      "sitemap": {
+        "id": "home",
+        "label": "Home",
+        "path": "/",
+        "children": [
+          { "id": "page-1", "label": "Page 1", "path": "/page-1" },
+          {
+            "id": "section-1",
+            "label": "Section 1",
+            "path": "/section-1",
+            "children": [
+              { "id": "page-2", "label": "Page 2", "path": "/section-1/page-2" },
+              { "id": "page-3", "label": "Page 3", "path": "/section-1/page-3" }
+            ]
+          },
+          { "id": "page-4", "label": "Page 4", "path": "/page-4" }
+        ]
+      }
+    },
+    {
+      "id": "site-2",
+      "name": "Site 2",
+      "url": "site-2.example",
+      "status": "amber",
+      "sitemap": {
+        "id": "home",
+        "label": "Home",
+        "path": "/",
+        "children": [
+          { "id": "page-1", "label": "Page 1", "path": "/page-1" },
+          { "id": "page-2", "label": "Page 2", "path": "/page-2" }
+        ]
+      }
+    },
+    {
+      "id": "site-3",
+      "name": "Site 3",
+      "url": "site-3.example",
+      "status": "red",
+      "sitemap": {
+        "id": "home",
+        "label": "Home",
+        "path": "/",
+        "children": [{ "id": "page-1", "label": "Page 1", "path": "/page-1" }]
+      }
+    }
+  ]
+}
