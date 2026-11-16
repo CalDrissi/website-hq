@@ -1,0 +1,11 @@
+{
+  "siteName": "Site 1",
+  "domain": "",
+  "defaultMarket": "uk",
+  "logo": null,
+  "brandColor": "#111111",
+  "contact": {
+    "email": "",
+    "phone": ""
+  }
+}
