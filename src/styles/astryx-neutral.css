@@ -1,0 +1,193 @@
+/* =============================================================================
+   Astryx · Neutral theme — design-token layer (light mode)
+   =============================================================================
+   The single source of design tokens for Website HQ. Every component imports
+   this file (directly, or via the app's global stylesheet) and styles ONLY
+   against the `--ax-*` custom properties below — never hard-coded colours,
+   radii, or spacing.
+
+   Owner:   design-tokens agent (branch agent/design-tokens)
+   Source of truth: the Astryx Neutral mockups
+     (nimbalyst-local/mockups + _build/astryx.css, light mode, Figtree,
+      near-black primary, radii 6/10/12).
+
+   Scope:   TOKENS ONLY. Component skins (buttons, cards, sidebar, …) live in
+            the ui-primitives layer, not here.
+   Font:    Figtree 400/500/600/700 must be loaded by the app shell, e.g.
+            <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+   ========================================================================== */
+
+:root {
+  /* ---------------------------------------------------------------------------
+     1. Neutral colour scale
+     Index ≈ perceptual lightness (100 = white, 0 = black). The anchored steps
+     (4, 10, 30, 55, 88, 95, 97, 100) are the exact values used by the Astryx
+     Neutral mockups; the rest are interpolated for a complete ramp.
+     --------------------------------------------------------------------------- */
+  --ax-neutral-0:   #000000;
+  --ax-neutral-4:   #0a0a0a;   /* text primary               (anchor) */
+  --ax-neutral-10:  #1a1a1a;   /* primary action: near-black (anchor) */
+  --ax-neutral-20:  #333333;   /* accent hover                        */
+  --ax-neutral-30:  #4d4d4d;   /* text secondary             (anchor) */
+  --ax-neutral-40:  #666666;
+  --ax-neutral-50:  #808080;
+  --ax-neutral-55:  #8c8c8c;   /* text tertiary / disabled   (anchor) */
+  --ax-neutral-60:  #999999;
+  --ax-neutral-70:  #b3b3b3;
+  --ax-neutral-80:  #cccccc;
+  --ax-neutral-85:  #dbdbdb;   /* strong border                       */
+  --ax-neutral-88:  #e3e3e3;   /* selected fill              (anchor) */
+  --ax-neutral-90:  #e8e8e8;
+  --ax-neutral-92:  #ececec;
+  --ax-neutral-95:  #f2f2f2;   /* app background             (anchor) */
+  --ax-neutral-97:  #f7f7f7;   /* raised hover                        */
+  --ax-neutral-98:  #fafafa;
+  --ax-neutral-100: #ffffff;   /* surface                    (anchor) */
+
+  /* ---------------------------------------------------------------------------
+     2. Semantic surface / text colours
+     --------------------------------------------------------------------------- */
+  --ax-bg:          var(--ax-neutral-95);    /* body background            */
+  --ax-surface:     var(--ax-neutral-100);   /* cards, panels, menus       */
+  --ax-surface-2:   var(--ax-neutral-98);    /* subtly raised surface      */
+
+  --ax-text:        var(--ax-neutral-4);     /* primary text               */
+  --ax-text-2:      var(--ax-neutral-30);    /* secondary / muted text     */
+  --ax-text-3:      var(--ax-neutral-55);    /* tertiary / disabled text   */
+  --ax-on-accent:   var(--ax-neutral-100);   /* text/icon on near-black    */
+
+  /* ---------------------------------------------------------------------------
+     3. Accent (near-black primary) + interaction states
+     Blue is reserved for hyperlinks and focus; the primary action is near-black.
+     --------------------------------------------------------------------------- */
+  --ax-accent:        var(--ax-neutral-10);  /* #1a1a1a                     */
+  --ax-accent-hover:  var(--ax-neutral-20);  /* #333333                     */
+  --ax-accent-muted:  var(--ax-neutral-88);  /* selected fill / #e3e3e3     */
+
+  --ax-border:    rgba(0, 0, 0, .14);        /* default hairline border     */
+  --ax-border-em: #d9d9d9;                   /* emphasised / solid border   */
+  --ax-hover:     rgba(0, 0, 0, .05);        /* hover overlay on surfaces   */
+  --ax-press:     rgba(0, 0, 0, .10);        /* active/press overlay        */
+
+  /* ---------------------------------------------------------------------------
+     4. Status colours — solid + muted (tinted) background + on-colour text
+     --------------------------------------------------------------------------- */
+  --ax-info:          #0074e2;  --ax-info-muted:    #e2eefb;  --ax-on-info:    #ffffff;
+  --ax-success:       #198100;  --ax-success-muted: #e4f1de;  --ax-on-success: #ffffff;
+  --ax-warning:       #ffce2f;  --ax-warning-muted: #fff5d1;  --ax-on-warning: #6b5000;
+  --ax-error:         #c9303a;  --ax-error-muted:   #fbe5e6;  --ax-on-error:   #ffffff;
+
+  /* Link colour (kept blue, distinct from the near-black action accent) */
+  --ax-link:        var(--ax-info);
+
+  /* ---------------------------------------------------------------------------
+     5. Border radii — 6 / 10 / 12 (inner / element / box)
+     --------------------------------------------------------------------------- */
+  --ax-r-inner: 6px;    /* badges, pills, chips, tabs                        */
+  --ax-r-el:    10px;   /* buttons, inputs, nav items, segmented controls    */
+  --ax-r-box:   12px;   /* cards, panels, popovers, modals                   */
+  --ax-r-full:  9999px; /* circular — avatars, status dots, count badges     */
+
+  /* ---------------------------------------------------------------------------
+     6. Typography
+     --------------------------------------------------------------------------- */
+  --ax-font-sans: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI",
+                  Roboto, Helvetica, Arial, sans-serif;
+  --ax-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+                  "Liberation Mono", monospace;
+
+  /* Font sizes (14px base to match the mockups) */
+  --ax-text-xs:   11px;
+  --ax-text-sm:   12px;
+  --ax-text-base: 14px;   /* body default */
+  --ax-text-md:   16px;
+  --ax-text-lg:   18px;
+  --ax-text-xl:   20px;
+  --ax-text-2xl:  24px;   /* h1 */
+  --ax-text-3xl:  30px;
+
+  /* Weights */
+  --ax-weight-regular:  400;
+  --ax-weight-medium:   500;
+  --ax-weight-semibold: 600;
+  --ax-weight-bold:     700;
+
+  /* Line height */
+  --ax-leading-tight:  1.2;
+  --ax-leading-snug:   1.35;
+  --ax-leading-normal: 1.5;
+
+  /* Letter spacing */
+  --ax-tracking-tight:  -.02em;   /* large numerics / KPI values */
+  --ax-tracking-h1:     -.01em;   /* h1 */
+  --ax-tracking-normal: 0;
+
+  /* ---------------------------------------------------------------------------
+     7. Spacing scale (4px base; named by pixel value to stay unambiguous)
+     --------------------------------------------------------------------------- */
+  --ax-space-0:  0;
+  --ax-space-2:  2px;
+  --ax-space-4:  4px;
+  --ax-space-6:  6px;
+  --ax-space-8:  8px;
+  --ax-space-10: 10px;
+  --ax-space-12: 12px;
+  --ax-space-14: 14px;
+  --ax-space-16: 16px;
+  --ax-space-20: 20px;
+  --ax-space-24: 24px;
+  --ax-space-32: 32px;
+  --ax-space-40: 40px;
+  --ax-space-48: 48px;
+  --ax-space-64: 64px;
+
+  /* ---------------------------------------------------------------------------
+     8. Shadows + rings
+     --------------------------------------------------------------------------- */
+  --ax-shadow-low:  0 2px 4px rgba(0, 0, 0, .05), 0 4px 8px  rgba(0, 0, 0, .10);
+  --ax-shadow-med:  0 2px 4px rgba(0, 0, 0, .05), 0 4px 12px rgba(0, 0, 0, .10);
+  --ax-shadow-high: 0 4px 8px rgba(0, 0, 0, .06), 0 12px 32px rgba(0, 0, 0, .14);
+
+  /* Focus ring (blue) + the subtle 1px "lifted" ring used by active items */
+  --ax-ring:        inset 0 0 0 2px rgba(0, 116, 226, .5);
+  --ax-ring-raised: 0 0 0 1px var(--ax-border), 0 1px 2px rgba(0, 0, 0, .05);
+
+  /* ---------------------------------------------------------------------------
+     9. Motion
+     --------------------------------------------------------------------------- */
+  --ax-duration-fast: .125s;
+  --ax-duration-base: .2s;
+  --ax-ease:          cubic-bezier(.2, 0, 0, 1);
+
+  /* ---------------------------------------------------------------------------
+     10. Z-index scale
+     --------------------------------------------------------------------------- */
+  --ax-z-base:     0;
+  --ax-z-dropdown: 1000;
+  --ax-z-sticky:   1100;
+  --ax-z-banner:   1200;
+  --ax-z-overlay:  1300;
+  --ax-z-modal:    1400;
+  --ax-z-popover:  1500;
+  --ax-z-toast:    1600;
+
+  /* ---------------------------------------------------------------------------
+     11. Layout
+     --------------------------------------------------------------------------- */
+  --ax-sidebar-w: 240px;
+  --ax-content-max: 1280px;
+}
+
+/* -----------------------------------------------------------------------------
+   Document defaults — the only element-level rules in the token layer, so that
+   importing this file alone yields correct body typography and background.
+   -------------------------------------------------------------------------- */
+:where(body) {
+  font-family: var(--ax-font-sans);
+  font-size: var(--ax-text-base);
+  line-height: var(--ax-leading-normal);
+  background: var(--ax-bg);
+  color: var(--ax-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}

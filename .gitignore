@@ -9,3 +9,8 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# agent-local (bootstrap-written)
+.mcp.json
+.agent-sop.md
+.playwright-mcp/
