@@ -1,0 +1,103 @@
+/* ===========================================================================
+   Website HQ — foundation stylesheet (Astryx · Neutral, light mode)
+   ---------------------------------------------------------------------------
+   Minimal base ONLY: the core Astryx Neutral tokens + a reset so the app shell
+   renders on-brand. The full design-token system (scales, dark mode, component
+   tokens) is owned by the `design-tokens` agent and layered on top of this.
+   Tokens mirror packages/themes/neutral (light) from the mockups.
+   =========================================================================== */
+
+:root {
+  /* Surfaces & text */
+  --ax-bg: #f2f2f2;            /* body */
+  --ax-surface: #ffffff;       /* panels / cards */
+  --ax-text: #0a0a0a;          /* primary */
+  --ax-text-2: #4d4d4d;        /* secondary */
+  --ax-text-3: #8c8c8c;        /* dim / disabled */
+
+  /* Action & lines */
+  --ax-accent: #1a1a1a;        /* primary action: near-black */
+  --ax-accent-muted: #e3e3e3;  /* selected fill */
+  --ax-border: rgba(0, 0, 0, 0.14);
+  --ax-border-em: #d9d9d9;
+  --ax-hover: rgba(0, 0, 0, 0.05);
+  --ax-press: rgba(0, 0, 0, 0.10);
+
+  /* Status */
+  --ax-info: #0074e2;    --ax-info-muted: #e2eefb;
+  --ax-success: #198100; --ax-success-muted: #e4f1de;
+  --ax-warning: #ffce2f; --ax-warning-muted: #fff5d1; --ax-on-warning: #6b5000;
+  --ax-error: #c9303a;   --ax-error-muted: #fbe5e6;
+
+  /* Radii & elevation */
+  --ax-r-inner: 6px;
+  --ax-r-el: 10px;
+  --ax-r-box: 12px;
+  --ax-shadow-low: 0 2px 4px rgba(0, 0, 0, 0.05), 0 4px 8px rgba(0, 0, 0, 0.10);
+  --ax-shadow-med: 0 2px 4px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.10);
+
+  --ax-font: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+  --ax-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: var(--ax-font);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ax-text);
+  background: var(--ax-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100vh;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+img,
+svg {
+  display: block;
+  max-width: 100%;
+}
+
+input,
+textarea,
+select,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* Accessible focus ring for keyboard users */
+:focus-visible {
+  outline: 2px solid var(--ax-info);
+  outline-offset: 2px;
+}
+
+/* Visually-hidden helper (skip links, labels) */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
