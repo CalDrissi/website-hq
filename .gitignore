@@ -9,3 +9,5 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+# per-agent MCP config carries the OpenViking API key — never commit
+.mcp.json

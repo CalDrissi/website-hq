@@ -1,0 +1,19 @@
+# Website HQ — Cloudflare config.
+#
+# NOTE (coordination): app-infra owns the app-level fields (name, compatibility_date,
+# the Astro/Pages adapter wiring, assets, etc.). This file currently carries ONLY the
+# D1 binding + migrations, owned by the data-d1 agent. When app-infra merges, keep the
+# [[d1_databases]] block and the migrations_dir below as-is and layer app config around it.
+
+name = "website-hq"
+compatibility_date = "2025-01-01"
+
+# D1 binding — accessible in Workers/Pages Functions as `env.DB`.
+# Create the database once with:  wrangler d1 create website-hq
+# then paste the returned database_id below (and set it in the Cloudflare dashboard
+# / CI secrets for remote). Local dev uses a SQLite file under .wrangler/ automatically.
+[[d1_databases]]
+binding = "DB"
+database_name = "website-hq"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
