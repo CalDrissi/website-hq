@@ -9,3 +9,4 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+agent-keys.local.env
