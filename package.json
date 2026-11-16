@@ -1,0 +1,26 @@
+{
+  "name": "github-integration",
+  "version": "1.0.0",
+  "description": "Website HQ GitHub integration — commit-per-edit, PR plumbing, and deploy-status read via octokit (config-driven).",
+  "type": "module",
+  "main": "src/github/index.ts",
+  "scripts": {
+    "smoke": "node scripts/smoke.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/smoke.ts"
+  },
+  "keywords": [
+    "github",
+    "octokit",
+    "website-hq"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "octokit": "^5.0.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}

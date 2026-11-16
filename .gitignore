@@ -9,3 +9,7 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# agent runtime artifacts (contain local MCP keys)
+.mcp.json
+.agent-sop.md
