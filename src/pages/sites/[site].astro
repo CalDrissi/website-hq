@@ -1,0 +1,64 @@
+---
+/**
+ * Per-site dashboard — route /sites/[site].
+ *
+ * Shell (SiteDashboardLayout: sidebar + header) wrapping the per-site dashboard
+ * content and the interactive sitemap diagram island. Each fleet card on `/`
+ * links here via /sites/<slug>.
+ *
+ * HARD RULE: no mock/fake data. The site record is loaded from the HQ data layer
+ * (D1 `sites` table) by slug. Until a DB binding exists / a site is registered,
+ * this renders a TRUE empty state (header + empty sitemap canvas), never invented
+ * stats or brands.
+ */
+import SiteDashboardLayout from '../../layouts/SiteDashboardLayout.astro';
+import SitemapDiagramSlot from '../../components/site-dashboard/SitemapDiagramSlot.astro';
+import type { SiteSummary } from '../../components/site-dashboard/SiteSidebar.astro';
+import { loadSites } from '../../data/sites';
+
+const { site: slug } = Astro.params;
+
+// Look the site up in the real data layer (empty when no binding / no row).
+const db = (Astro.locals as any)?.runtime?.env?.DB;
+const roster = await loadSites(db);
+const record = roster.find((s) => s.slug === slug) ?? null;
+
+// SiteSummary for the sidebar. When there is no record yet we show the slug as a
+// neutral label rather than inventing a name — true empty state.
+const site: SiteSummary = {
+  name: record?.name || slug || 'Site',
+  url: record?.url || '',
+  allSitesHref: '/',
+};
+
+const hasData = record !== null;
+---
+
+<SiteDashboardLayout site={site} title="Dashboard" activePage="dashboard">
+  <button class="btn primary" slot="header-actions" disabled>Edit site ↗</button>
+
+  {!hasData && (
+    <div class="empty-note">
+      No data for <strong>{slug}</strong> yet. Register this site in the HQ data
+      layer (D1) to populate its dashboard. The sitemap below loads from the
+      site's live route tree when available.
+    </div>
+  )}
+
+  <!-- Interactive sitemap diagram island -->
+  <SitemapDiagramSlot site={slug} />
+</SiteDashboardLayout>
+
+<style>
+  .empty-note {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 14px 16px;
+    margin-bottom: 18px;
+    color: var(--ax-text-2);
+    font-size: 13.5px;
+    line-height: 1.5;
+  }
+  .empty-note strong { color: var(--ax-text); }
+</style>

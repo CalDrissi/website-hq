@@ -1,0 +1,56 @@
+---
+// Sitemap diagram panel for the per-site dashboard.
+// Mounts the real React-Flow sitemap island (sitemap-diagram agent). The island
+// is fed real data from `sitemap-engine` via the `src` JSON endpoint; when no
+// data exists for the site it renders its own TRUE empty state (empty canvas).
+import { SitemapDiagram } from '../../sitemap';
+
+interface Props {
+  /** Site slug handed to the island. */
+  site?: string;
+  /** JSON endpoint returning this site's sitemap tree (sitemap-engine output). */
+  src?: string;
+}
+const { site, src } = Astro.props;
+// Default per-site sitemap data endpoint; returns an empty sitemap until a site
+// is wired to its real source, so the diagram degrades to an empty canvas.
+const sitemapSrc = src ?? (site ? `/api/sites/${site}/sitemap.json` : undefined);
+---
+
+<section class="panel sitemap-panel" data-sitemap-slot data-site={site} aria-label="Sitemap diagram">
+  <h2>
+    Sitemap
+    <span class="hint">Interactive tree · click a page for details</span>
+  </h2>
+
+  <div class="sitemap-island">
+    <SitemapDiagram client:visible src={sitemapSrc} />
+  </div>
+</section>
+
+<style>
+  .sitemap-panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 16px 18px;
+    margin-bottom: 18px;
+  }
+  .sitemap-panel h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin: 0 0 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .sitemap-panel .hint { color: var(--ax-text-3); font-size: 12.5px; font-weight: 400; }
+
+  /* React-Flow needs an explicitly sized parent. */
+  .sitemap-island {
+    height: 420px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    overflow: hidden;
+  }
+</style>
