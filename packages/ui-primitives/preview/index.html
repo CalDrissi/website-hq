@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ui-primitives · preview</title>
+    <!--
+      Static smoke test for the primitives stylesheet. It exercises the `ax-*`
+      classes the React components emit, so the CSS can be eyeballed against the
+      Astryx Neutral mockup without a build step. Open directly in a browser.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../src/styles/tokens.stub.css" />
+    <link rel="stylesheet" href="../src/styles/primitives.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 32px;
+        background: var(--ax-bg);
+        font-family: var(--ax-font);
+        color: var(--ax-text);
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+        margin-bottom: 20px;
+      }
+      h2 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--ax-text-3);
+        margin: 28px 0 10px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Buttons</h2>
+    <div class="row">
+      <button class="ax-btn ax-btn--primary">Primary</button>
+      <button class="ax-btn">Default</button>
+      <button class="ax-btn ax-btn--ghost">Ghost</button>
+      <button class="ax-btn ax-btn--danger">Danger</button>
+      <button class="ax-btn ax-btn--sm">Small</button>
+      <button class="ax-btn" disabled>Disabled</button>
+    </div>
+
+    <h2>Badges</h2>
+    <div class="row">
+      <span class="ax-badge ax-badge--neutral">neutral</span>
+      <span class="ax-badge ax-badge--success">live</span>
+      <span class="ax-badge ax-badge--error">failed</span>
+      <span class="ax-badge ax-badge--warning">modified</span>
+      <span class="ax-badge ax-badge--info">building</span>
+      <span class="ax-badge ax-badge--solid ax-badge--neutral ax-badge--pill">3</span>
+    </div>
+
+    <h2>Tabs</h2>
+    <div class="row">
+      <div class="ax-tabs" role="tablist">
+        <button class="ax-tabs__tab" aria-selected="true">Overview</button>
+        <button class="ax-tabs__tab">Pages</button>
+        <button class="ax-tabs__tab">Deploys</button>
+        <button class="ax-tabs__tab">Settings</button>
+      </div>
+    </div>
+
+    <h2>Input</h2>
+    <div class="row" style="max-width: 320px; display: block">
+      <div class="ax-field">
+        <label class="ax-field__label">Site name</label>
+        <input class="ax-input" placeholder="acme.dev" />
+        <span class="ax-field__hint">Lowercase, no spaces.</span>
+      </div>
+    </div>
+
+    <h2>Cards</h2>
+    <div class="grid">
+      <div class="ax-card ax-card--interactive">
+        <div class="ax-card__body">
+          <strong>acme.dev</strong>
+          <p style="color: var(--ax-text-2); margin: 6px 0 0">
+            12 pages · deployed 2h ago
+          </p>
+        </div>
+      </div>
+      <div class="ax-card">
+        <div class="ax-card__body">
+          <strong>beta.dev</strong>
+          <p style="color: var(--ax-text-2); margin: 6px 0 0">Static card</p>
+        </div>
+      </div>
+    </div>
+
+    <h2>Panel + Table</h2>
+    <section class="ax-panel" style="max-width: 560px">
+      <header class="ax-panel__header">
+        <h3 class="ax-panel__title">Deploys</h3>
+        <div class="ax-panel__actions">
+          <button class="ax-btn ax-btn--sm">Refresh</button>
+        </div>
+      </header>
+      <div class="ax-panel__body">
+        <table class="ax-table ax-table--hover">
+          <thead>
+            <tr>
+              <th>Site</th>
+              <th>Branch</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-selected="true">
+              <td>acme.dev</td>
+              <td>main</td>
+              <td><span class="ax-badge ax-badge--success">live</span></td>
+            </tr>
+            <tr>
+              <td>beta.dev</td>
+              <td>main</td>
+              <td><span class="ax-badge ax-badge--error">failed</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </body>
+</html>

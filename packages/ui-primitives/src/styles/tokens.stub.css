@@ -1,0 +1,53 @@
+/*
+ * Astryx Neutral — light mode. LOCAL STUB of the design-token contract.
+ *
+ * ⚠️  This file exists ONLY so the primitives render in isolation while the
+ *     `@website-hq/design-tokens` package is not yet merged (agent/design-tokens).
+ *     Values are lifted verbatim from the authoritative mockup:
+ *       website-hq/nimbalyst-local/mockups/hq-dashboard.mockup.html (:root)
+ *
+ *     Every primitive references ONLY these `--ax-*` custom properties — it never
+ *     hardcodes a color, radius, or shadow. When design-tokens ships the real
+ *     stylesheet (same `--ax-*` names), delete this stub and import that instead;
+ *     the components do not change. See README.md § "Token contract".
+ */
+:root {
+  /* Surfaces & text */
+  --ax-bg: #f2f2f2;
+  --ax-surface: #ffffff;
+  --ax-accent: #1a1a1a; /* near-black primary */
+  --ax-accent-muted: #e3e3e3;
+  --ax-text: #0a0a0a;
+  --ax-text-2: #4d4d4d;
+  --ax-text-3: #8c8c8c;
+
+  /* Lines & interaction */
+  --ax-border: rgba(0, 0, 0, 0.14);
+  --ax-border-em: #d9d9d9;
+  --ax-hover: rgba(0, 0, 0, 0.05);
+  --ax-press: rgba(0, 0, 0, 0.1);
+
+  /* Status */
+  --ax-success: #198100;
+  --ax-success-muted: #e4f1de;
+  --ax-error: #c9303a;
+  --ax-error-muted: #fbe5e6;
+  --ax-warning: #ffce2f;
+  --ax-warning-muted: #fff5d1;
+  --ax-on-warning: #6b5000;
+  --ax-info: #0074e2;
+  --ax-info-muted: #e2eefb;
+
+  /* Radii — 6 / 10 / 12 */
+  --ax-r-inner: 6px;
+  --ax-r-el: 10px;
+  --ax-r-box: 12px;
+
+  /* Elevation */
+  --ax-shadow-low: 0 2px 4px rgba(0, 0, 0, 0.05), 0 4px 8px rgba(0, 0, 0, 0.1);
+  --ax-shadow-med: 0 2px 4px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.1);
+
+  /* Type */
+  --ax-font: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    Helvetica, Arial, sans-serif;
+}
