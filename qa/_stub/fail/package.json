@@ -1,0 +1,9 @@
+{
+  "name": "qa-gate-stub-fail",
+  "private": true,
+  "description": "Fixture: build passes, lint fails. Proves the gate catches a failure and exits 1.",
+  "scripts": {
+    "build": "node -e \"console.log('stub build: ok')\"",
+    "lint": "node -e \"console.error('stub lint: 3 problems (2 errors, 1 warning)'); process.exit(1)\""
+  }
+}

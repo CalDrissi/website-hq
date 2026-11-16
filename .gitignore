@@ -9,3 +9,8 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+qa/.qa-logs/
+
+# Per-agent bootstrap artifacts (generated per worktree; .mcp.json carries a secret key)
+.mcp.json
+.agent-sop.md
