@@ -1,0 +1,11 @@
+{
+  "siteName": "Nimbalyst",
+  "domain": "nimbalyst.com",
+  "defaultMarket": "uk",
+  "logo": null,
+  "brandColor": "#111111",
+  "contact": {
+    "email": "hello@nimbalyst.com",
+    "phone": ""
+  }
+}

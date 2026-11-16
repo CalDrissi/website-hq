@@ -9,3 +9,7 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# agent-local runtime files written by orca/bootstrap.sh (contain MCP keys)
+.mcp.json
+.agent-sop.md
