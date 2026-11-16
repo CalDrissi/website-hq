@@ -1,0 +1,29 @@
+{
+  "name": "@website-hq/ui-primitives",
+  "version": "0.0.1",
+  "description": "Base React/Astro primitive components for Website HQ, styled purely from Astryx Neutral design tokens.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "sideEffects": [
+    "*.css"
+  ],
+  "files": [
+    "src"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./styles.css": "./src/styles/primitives.css",
+    "./tokens.stub.css": "./src/styles/tokens.stub.css"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "typescript": "^5.5.0"
+  }
+}
