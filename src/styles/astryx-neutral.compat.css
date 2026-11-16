@@ -1,0 +1,28 @@
+/* =============================================================================
+   Astryx · Neutral — legacy alias bridge (OPTIONAL)
+   =============================================================================
+   Maps the short variable names used by the Astryx Neutral mockups onto the
+   canonical `--ax-*` tokens. Import this ONLY where legacy markup (the mockups)
+   is being ported; new components should reference `--ax-*` directly.
+
+   Requires astryx-neutral.css to be imported first.
+   ========================================================================== */
+
+:root {
+  --bg:    var(--ax-bg);
+  --panel: var(--ax-surface);
+  --border: var(--ax-border);
+  --text:  var(--ax-text);
+  --muted: var(--ax-text-2);
+  --dim:   var(--ax-text-3);
+
+  --blue:  var(--ax-info);
+  --green: var(--ax-success);
+  --amber: var(--ax-on-warning);
+  --red:   var(--ax-error);
+
+  /* diff / change colours */
+  --add:   var(--ax-success);  --addbg: var(--ax-success-muted);
+  --del:   var(--ax-error);    --delbg: var(--ax-error-muted);
+  --mod:   var(--ax-on-warning); --modbg: var(--ax-warning-muted);
+}

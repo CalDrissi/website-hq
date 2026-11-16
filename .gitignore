@@ -15,3 +15,6 @@ agent-keys.local.env
 .mcp.json
 .agent-sop.md
 cloudflare.local.env
+.playwright-mcp/
+test-results/
+playwright-report/

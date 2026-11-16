@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Astryx Neutral — token preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Standalone stub: proves the token layer renders without the app scaffold. -->
+<link rel="stylesheet" href="./astryx-neutral.css">
+<style>
+  main { max-width: var(--ax-content-max); margin: 0 auto; padding: var(--ax-space-32); }
+  h1 { font-size: var(--ax-text-2xl); font-weight: var(--ax-weight-bold); letter-spacing: var(--ax-tracking-h1); margin: 0 0 var(--ax-space-4); }
+  h2 { font-size: var(--ax-text-lg); font-weight: var(--ax-weight-semibold); margin: var(--ax-space-32) 0 var(--ax-space-12); }
+  p.lede { color: var(--ax-text-2); margin: 0 0 var(--ax-space-8); }
+  .grid { display: flex; flex-wrap: wrap; gap: var(--ax-space-12); }
+  .swatch { width: 120px; }
+  .swatch .chip { height: 56px; border-radius: var(--ax-r-el); border: 1px solid var(--ax-border); }
+  .swatch .lbl { font-size: var(--ax-text-xs); color: var(--ax-text-2); margin-top: var(--ax-space-4); font-family: var(--ax-font-mono); }
+  .card { background: var(--ax-surface); border: 1px solid var(--ax-border); border-radius: var(--ax-r-box); padding: var(--ax-space-16); }
+  .btn { font-family: inherit; font-weight: var(--ax-weight-semibold); border-radius: var(--ax-r-el); border: 1px solid var(--ax-border); background: var(--ax-surface); color: var(--ax-text); min-height: 34px; padding: var(--ax-space-6) var(--ax-space-14); cursor: pointer; }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: var(--ax-on-accent); }
+  .pill { display: inline-block; border-radius: var(--ax-r-inner); padding: 2px var(--ax-space-8); font-size: var(--ax-text-sm); font-weight: var(--ax-weight-semibold); }
+  .pill.ok   { background: var(--ax-success-muted); color: var(--ax-success); }
+  .pill.err  { background: var(--ax-error-muted);   color: var(--ax-error); }
+  .pill.info { background: var(--ax-info-muted);    color: var(--ax-info); }
+  .pill.warn { background: var(--ax-warning-muted); color: var(--ax-on-warning); }
+  .radii, .shadows, .type { display: flex; gap: var(--ax-space-16); flex-wrap: wrap; align-items: flex-end; }
+  .r-demo { width: 96px; height: 64px; background: var(--ax-accent-muted); border: 1px solid var(--ax-border-em); display: grid; place-items: center; font-size: var(--ax-text-xs); font-family: var(--ax-font-mono); color: var(--ax-text-2); }
+  .s-demo { width: 140px; height: 72px; background: var(--ax-surface); border-radius: var(--ax-r-box); display: grid; place-items: center; font-size: var(--ax-text-xs); font-family: var(--ax-font-mono); color: var(--ax-text-2); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Astryx Neutral</h1>
+  <p class="lede">Design-token layer · light mode · Figtree · near-black primary · radii 6 / 10 / 12</p>
+
+  <h2>Neutral scale</h2>
+  <div class="grid" id="neutral"></div>
+
+  <h2>Semantic + status</h2>
+  <div class="grid" id="semantic"></div>
+
+  <h2>Components (styled only with tokens)</h2>
+  <div class="card" style="max-width:420px">
+    <div style="display:flex; gap:var(--ax-space-8); margin-bottom:var(--ax-space-12)">
+      <button class="btn primary">Deploy</button>
+      <button class="btn">Cancel</button>
+    </div>
+    <div style="display:flex; gap:var(--ax-space-6)">
+      <span class="pill ok">Published</span>
+      <span class="pill info">Scheduled</span>
+      <span class="pill warn">Pending</span>
+      <span class="pill err">Failed</span>
+    </div>
+  </div>
+
+  <h2>Radii</h2>
+  <div class="radii">
+    <div class="r-demo" style="border-radius:var(--ax-r-inner)">6 · inner</div>
+    <div class="r-demo" style="border-radius:var(--ax-r-el)">10 · el</div>
+    <div class="r-demo" style="border-radius:var(--ax-r-box)">12 · box</div>
+    <div class="r-demo" style="border-radius:var(--ax-r-full); width:64px">full</div>
+  </div>
+
+  <h2>Shadows</h2>
+  <div class="shadows">
+    <div class="s-demo" style="box-shadow:var(--ax-shadow-low)">low</div>
+    <div class="s-demo" style="box-shadow:var(--ax-shadow-med)">med</div>
+    <div class="s-demo" style="box-shadow:var(--ax-shadow-high)">high</div>
+  </div>
+
+  <h2>Type scale</h2>
+  <div class="type" style="flex-direction:column; align-items:flex-start; gap:var(--ax-space-6)">
+    <span style="font-size:var(--ax-text-3xl); font-weight:700">3xl · 30</span>
+    <span style="font-size:var(--ax-text-2xl); font-weight:700">2xl · 24 (h1)</span>
+    <span style="font-size:var(--ax-text-xl)">xl · 20</span>
+    <span style="font-size:var(--ax-text-lg)">lg · 18</span>
+    <span style="font-size:var(--ax-text-md)">md · 16</span>
+    <span style="font-size:var(--ax-text-base)">base · 14</span>
+    <span style="font-size:var(--ax-text-sm); color:var(--ax-text-2)">sm · 12</span>
+    <span style="font-size:var(--ax-text-xs); color:var(--ax-text-3)">xs · 11</span>
+  </div>
+</main>
+<script>
+  const neutral = [0,4,10,20,30,40,50,55,60,70,80,85,88,90,92,95,97,98,100];
+  const semantic = [
+    ['--ax-bg','bg'],['--ax-surface','surface'],['--ax-accent','accent'],['--ax-accent-muted','accent-muted'],
+    ['--ax-text','text'],['--ax-text-2','text-2'],['--ax-text-3','text-3'],['--ax-border-em','border-em'],
+    ['--ax-info','info'],['--ax-success','success'],['--ax-warning','warning'],['--ax-error','error'],
+  ];
+  const mk = (varName, label) => {
+    const el = document.createElement('div');
+    el.className = 'swatch';
+    el.innerHTML = `<div class="chip" style="background:var(${varName})"></div><div class="lbl">${label}</div>`;
+    return el;
+  };
+  const nRoot = document.getElementById('neutral');
+  neutral.forEach(n => nRoot.appendChild(mk(`--ax-neutral-${n}`, `neutral-${n}`)));
+  const sRoot = document.getElementById('semantic');
+  semantic.forEach(([v,l]) => sRoot.appendChild(mk(v, l)));
+</script>
+</body>
+</html>
