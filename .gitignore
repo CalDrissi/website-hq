@@ -1,5 +1,7 @@
 node_modules/
 dist/
+dist-demo/
+.playwright-mcp/
 .astro/
 .wrangler/
 .dev.vars
@@ -9,3 +11,7 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# Agent bootstrap artifacts (contain per-agent secrets / are regenerated)
+.mcp.json
+.agent-sop.md

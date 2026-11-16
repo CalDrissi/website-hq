@@ -1,0 +1,45 @@
+{
+  "name": "@hq/sitemap-diagram",
+  "version": "1.0.0",
+  "description": "Interactive sitemap diagram island (React Flow) for the Website HQ site dashboard",
+  "type": "module",
+  "main": "src/sitemap/index.ts",
+  "module": "src/sitemap/index.ts",
+  "types": "src/sitemap/index.ts",
+  "exports": {
+    ".": "./src/sitemap/index.ts"
+  },
+  "files": [
+    "src/sitemap"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "keywords": [
+    "sitemap",
+    "react-flow",
+    "website-hq"
+  ],
+  "author": "",
+  "license": "ISC",
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "dependencies": {
+    "reactflow": "^11.11.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}

@@ -1,0 +1,44 @@
+/*
+ * Astryx Neutral design tokens — light mode.
+ *
+ * STUB: the `design-tokens` agent has not published a shared token source yet.
+ * These values are lifted from the visual source-of-truth mockups at
+ * nimbalyst-local/mockups. When design-tokens merges, delete this file and
+ * import the shared token stylesheet instead (the --ax-* names should match).
+ */
+:root {
+  --ax-bg: #f2f2f2;
+  --ax-surface: #ffffff;
+  --ax-text: #0a0a0a;
+  --ax-text-2: #4d4d4d;
+  --ax-text-3: #8c8c8c;
+
+  --ax-accent: #1a1a1a;
+  --ax-accent-muted: #e3e3e3;
+
+  --ax-border: rgba(0, 0, 0, 0.14);
+  --ax-border-em: #d9d9d9;
+  --ax-hover: rgba(0, 0, 0, 0.05);
+  --ax-press: rgba(0, 0, 0, 0.1);
+
+  --ax-success: #198100;
+  --ax-success-muted: #e4f1de;
+  --ax-warning: #ffce2f;
+  --ax-warning-muted: #fff5d1;
+  --ax-on-warning: #6b5000;
+  --ax-error: #c9303a;
+  --ax-error-muted: #fbe5e6;
+  --ax-info: #0074e2;
+  --ax-info-muted: #e2eefb;
+
+  --ax-r-box: 12px;
+  --ax-r-el: 10px;
+  --ax-r-inner: 6px;
+
+  --ax-shadow-low: 0 2px 4px rgba(0, 0, 0, 0.05), 0 4px 8px rgba(0, 0, 0, 0.1);
+  --ax-shadow-med: 0 2px 4px rgba(0, 0, 0, 0.05), 0 4px 12px rgba(0, 0, 0, 0.1);
+
+  --ax-font: Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Helvetica, Arial, sans-serif;
+  --ax-font-mono: ui-monospace, Menlo, monospace;
+}
