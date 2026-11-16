@@ -9,3 +9,10 @@ content, pages, deploys, and (later) business metrics from one place.
 
 Built with a standing fleet of specialized agents (one Docker container + git worktree each),
 a shared graphify codebase map, and OpenViking memory. See the agentic dev method guide.
+
+## E2E journeys
+
+Playwright journey specs covering fleet → site dashboard → sitemap-diagram interaction live in
+`tests/`. Run `pnpm test` (boots a local stub automatically). See
+[`docs/E2E-JOURNEYS.md`](docs/E2E-JOURNEYS.md) and the selector contract in
+[`docs/SELECTOR-CONTRACT.md`](docs/SELECTOR-CONTRACT.md).

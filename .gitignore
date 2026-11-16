@@ -9,3 +9,13 @@ dist/
 graphify-out/
 .env.local
 .env*.local
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# Per-agent bootstrap artifacts (local only; .mcp.json carries secrets)
+.mcp.json
+.agent-sop.md

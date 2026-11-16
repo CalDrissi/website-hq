@@ -1,0 +1,19 @@
+{
+  "name": "e2e-journeys",
+  "version": "1.0.0",
+  "description": "Core E2E journeys for Website HQ: fleet → site dashboard → sitemap diagram interaction",
+  "type": "module",
+  "scripts": {
+    "stub": "node stub/server.mjs",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:headed": "playwright test --headed",
+    "report": "playwright show-report"
+  },
+  "keywords": ["e2e", "playwright", "website-hq"],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1"
+  }
+}

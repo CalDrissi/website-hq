@@ -1,0 +1,55 @@
+{
+  "sites": [
+    {
+      "id": "primestream-uk",
+      "name": "Prime Stream UK",
+      "url": "primestream.co.uk",
+      "status": "green",
+      "sitemap": {
+        "id": "home",
+        "label": "Home",
+        "path": "/",
+        "children": [
+          { "id": "pricing", "label": "Pricing", "path": "/pricing" },
+          {
+            "id": "sports",
+            "label": "Sports",
+            "path": "/sports",
+            "children": [
+              { "id": "football", "label": "Football", "path": "/sports/football" },
+              { "id": "cricket", "label": "Cricket", "path": "/sports/cricket" }
+            ]
+          },
+          { "id": "contact", "label": "Contact", "path": "/contact" }
+        ]
+      }
+    },
+    {
+      "id": "aquastream-de",
+      "name": "AquaStream DE",
+      "url": "aquastream.de",
+      "status": "amber",
+      "sitemap": {
+        "id": "home",
+        "label": "Startseite",
+        "path": "/",
+        "children": [
+          { "id": "preise", "label": "Preise", "path": "/preise" },
+          { "id": "filme", "label": "Filme", "path": "/filme" }
+        ]
+      }
+    },
+    {
+      "id": "nordictvbox",
+      "name": "Nordic TV Box",
+      "url": "nordictvbox.com",
+      "status": "red",
+      "sitemap": {
+        "id": "home",
+        "label": "Home",
+        "path": "/",
+        "children": [{ "id": "devices", "label": "Devices", "path": "/devices" }]
+      }
+    }
+  ]
+}
