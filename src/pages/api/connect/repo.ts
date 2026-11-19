@@ -2,9 +2,10 @@
 //
 // POST { provider: 'github' | 'gitlab', repo: 'owner/repo' | url }
 // Validates against the real provider API using a Worker-secret token
-// (GITHUB_TOKEN / GITLAB_TOKEN). Returns the real repo metadata on success, or a
-// clear "connect a token first" state (409) when the provider has no token. No
-// faked success.
+// (GITHUB_TOKEN / GITLAB_TOKEN). Self-hosted GitLab is supported via the
+// GITLAB_URL Worker secret (API base becomes `${GITLAB_URL}/api/v4`; default
+// gitlab.com). Returns the real repo metadata on success, or a clear "connect a
+// token first" state (409) when the provider has no token. No faked success.
 import type { APIRoute } from 'astro';
 import { getEnv } from '../../../lib/env';
 import { connectGitHubRepo } from '../../../github/repo';
@@ -42,7 +43,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   if (provider === 'gitlab') {
-    const result = await connectGitLabRepo(repo, env.GITLAB_TOKEN);
+    const result = await connectGitLabRepo(repo, env.GITLAB_TOKEN, env.GITLAB_URL);
     if (result.ok) return json({ ok: true, repo: result.repo });
     return json(
       { ok: false, needsToken: result.needsToken, error: result.error },

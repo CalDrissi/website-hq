@@ -12,9 +12,32 @@
  *   GET /api/v4/projects/{id}/repository/commits      -> latest commit (optional)
  * with a `PRIVATE-TOKEN` header. No token => we do NOT fake success; the caller
  * surfaces the "connect a token first" state.
+ *
+ * Self-hosted GitLab: set the `GITLAB_URL` Worker secret (e.g.
+ * `https://gitlab.example.com`) and the API base becomes `${GITLAB_URL}/api/v4`.
+ * When unset, gitlab.com is used.
  */
 
-const GITLAB_API_BASE = 'https://gitlab.com/api/v4';
+const DEFAULT_GITLAB_API_BASE = 'https://gitlab.com/api/v4';
+
+/** Timeout for GitLab API calls — keeps unreachable self-hosted instances from hanging. */
+const GITLAB_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * Normalize an optional self-hosted GitLab base URL (strip trailing slashes).
+ * Returns null when unset/blank/not an http(s) URL.
+ */
+export function normalizeGitLabUrl(gitlabUrl: string | undefined): string | null {
+  const raw = (gitlabUrl ?? '').trim().replace(/\/+$/, '');
+  if (!raw) return null;
+  if (!/^https?:\/\//i.test(raw)) return null;
+  return raw;
+}
+
+/** API base for the configured GitLab instance (self-hosted or gitlab.com). */
+function apiBase(gitlabUrl: string | null): string {
+  return gitlabUrl ? `${gitlabUrl}/api/v4` : DEFAULT_GITLAB_API_BASE;
+}
 
 /** Normalized repo metadata returned to the onboarding UI + persisted. */
 export interface GitLabRepoMeta {
@@ -38,11 +61,21 @@ export type GitLabConnectResult =
 
 /**
  * Parse `group/project`, a nested path, or a GitLab URL into a project path.
- * Returns null when it can't be understood.
+ * Returns null when it can't be understood. When `gitlabUrl` (self-hosted) is
+ * set, project URLs on that host are accepted too.
  */
-export function parseGitLabProject(input: string): string | null {
+export function parseGitLabProject(input: string, gitlabUrl?: string | null): string | null {
   const raw = (input ?? '').trim();
   if (!raw) return null;
+
+  let selfHost: string | null = null;
+  if (gitlabUrl) {
+    try {
+      selfHost = new URL(gitlabUrl).hostname.toLowerCase();
+    } catch {
+      selfHost = null;
+    }
+  }
 
   if (/^https?:\/\//i.test(raw) || raw.startsWith('git@')) {
     try {
@@ -51,7 +84,8 @@ export function parseGitLabProject(input: string): string | null {
         path = raw.split(':')[1] ?? '';
       } else {
         const u = new URL(raw);
-        if (!/gitlab\.com$/i.test(u.hostname)) return null;
+        const host = u.hostname.toLowerCase();
+        if (!/gitlab\.com$/i.test(host) && host !== selfHost) return null;
         path = u.pathname;
       }
       path = path.replace(/^\/+/, '').replace(/\.git$/i, '').replace(/\/-\/.*$/, '');
@@ -72,22 +106,28 @@ export function parseGitLabProject(input: string): string | null {
  *
  * `token` must be supplied by the caller (Worker secret GITLAB_TOKEN). With no
  * token we return `needsToken: true` — we never fabricate a connection.
+ * `gitlabUrl` (Worker secret GITLAB_URL) points at a self-hosted GitLab; when
+ * unset we talk to gitlab.com.
  */
 export async function connectGitLabRepo(
   input: string,
   token: string | undefined,
+  gitlabUrl?: string | undefined,
 ): Promise<GitLabConnectResult> {
+  const base = normalizeGitLabUrl(gitlabUrl);
   const clean = (token ?? '').trim();
   if (!clean) {
     return {
       ok: false,
       needsToken: true,
       error:
-        'No GitLab token configured. Set the GITLAB_TOKEN Worker secret to connect a GitLab project.',
+        'No GitLab token configured. Set the GITLAB_TOKEN Worker secret (npx wrangler secret put GITLAB_TOKEN). ' +
+        'Self-hosted GitLab? Set BOTH secrets: GITLAB_URL (e.g. https://gitlab.example.com — npx wrangler secret put GITLAB_URL) ' +
+        'and GITLAB_TOKEN (npx wrangler secret put GITLAB_TOKEN).',
     };
   }
 
-  const path = parseGitLabProject(input);
+  const path = parseGitLabProject(input, base);
   if (!path) {
     return {
       ok: false,
@@ -101,8 +141,20 @@ export async function connectGitLabRepo(
 
   let res: Response;
   try {
-    res = await fetch(`${GITLAB_API_BASE}/projects/${encoded}`, { headers });
+    res = await fetch(`${apiBase(base)}/projects/${encoded}`, {
+      headers,
+      signal: AbortSignal.timeout(GITLAB_FETCH_TIMEOUT_MS),
+    });
   } catch (err) {
+    if (base) {
+      return {
+        ok: false,
+        needsToken: false,
+        error:
+          `GitLab at ${base} is not reachable from Cloudflare — it must be internet-accessible ` +
+          '(or exposed via a Cloudflare Tunnel).',
+      };
+    }
     return {
       ok: false,
       needsToken: false,
@@ -144,8 +196,8 @@ export async function connectGitLabRepo(
   let lastCommit: string | undefined;
   try {
     const commitsRes = await fetch(
-      `${GITLAB_API_BASE}/projects/${project.id}/repository/commits?per_page=1`,
-      { headers },
+      `${apiBase(base)}/projects/${project.id}/repository/commits?per_page=1`,
+      { headers, signal: AbortSignal.timeout(GITLAB_FETCH_TIMEOUT_MS) },
     );
     if (commitsRes.ok) {
       const commits = (await commitsRes.json()) as Array<{ short_id?: string }>;

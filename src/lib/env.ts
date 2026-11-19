@@ -22,6 +22,11 @@ export interface RuntimeEnv {
   GITHUB_TOKEN?: string;
   /** GitLab token (Worker secret) — used to validate GitLab repo connections. */
   GITLAB_TOKEN?: string;
+  /**
+   * Base URL of a self-hosted GitLab (Worker secret), e.g. `https://gitlab.example.com`.
+   * When unset, gitlab.com is used.
+   */
+  GITLAB_URL?: string;
 }
 
 export async function getEnv(): Promise<RuntimeEnv> {

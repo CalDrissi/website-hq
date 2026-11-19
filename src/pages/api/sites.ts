@@ -79,7 +79,7 @@ export const POST: APIRoute = async ({ request }) => {
   const repoResult =
     provider === 'github'
       ? await connectGitHubRepo(repoInput, env.GITHUB_TOKEN)
-      : await connectGitLabRepo(repoInput, env.GITLAB_TOKEN);
+      : await connectGitLabRepo(repoInput, env.GITLAB_TOKEN, env.GITLAB_URL);
   if (!repoResult.ok) {
     return json(
       { error: `Repo connection invalid: ${repoResult.error}`, needsToken: repoResult.needsToken },
