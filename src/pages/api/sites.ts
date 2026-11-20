@@ -137,6 +137,7 @@ export const POST: APIRoute = async ({ request }) => {
         projectId: cfResult.project.projectId,
         name: cfResult.project.name,
         status: cfResult.project.status,
+        lastDeployAt: cfResult.project.latestDeployAt,
       },
     });
     return json({ ok: true, site }, 201);

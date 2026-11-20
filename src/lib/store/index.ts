@@ -42,6 +42,12 @@ export interface StoredCloudflare {
   status: string;
   /** ISO timestamp of when `status` was last fetched from Cloudflare. */
   fetchedAt?: string;
+  /** ISO timestamp of the latest deploy reported by Cloudflare, when known. */
+  lastDeployAt?: string;
+  /** Cached visits/day (avg requests/day from CF GraphQL analytics). */
+  visitsPerDay?: number;
+  /** Honest reason when analytics is unavailable (shown instead of a number). */
+  analyticsNote?: string;
 }
 
 export interface StoredSite {
@@ -392,6 +398,7 @@ export async function setCloudflareStatus(
   kv: KVNamespace | undefined,
   slug: string,
   status: string,
+  lastDeployAt?: string,
 ): Promise<StoredSite> {
   if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
   const sites = await listSites(kv);
@@ -401,8 +408,24 @@ export async function setCloudflareStatus(
   if (!cf) throw new StoreError('Site has no Cloudflare project connected.');
   cf.status = status;
   cf.fetchedAt = new Date().toISOString();
+  if (lastDeployAt) cf.lastDeployAt = lastDeployAt;
   await writeAll(kv, sites);
   return sites[idx];
+}
+
+/** One snapshot update for setCloudflareStatuses. Omitted fields stay as-is. */
+export interface CloudflareSnapshotUpdate {
+  slug: string;
+  status: string;
+  fetchedAt: string;
+  /** Latest deploy timestamp (ISO); omitted = keep the stored value. */
+  lastDeployAt?: string;
+  /**
+   * Analytics outcome: a number sets visitsPerDay (and clears the note); a
+   * note string explains WHY analytics is unavailable (and clears the number);
+   * omitted = keep the stored values (e.g. the fetch missed its time budget).
+   */
+  analytics?: { visitsPerDay: number } | { note: string };
 }
 
 /**
@@ -412,7 +435,7 @@ export async function setCloudflareStatus(
  */
 export async function setCloudflareStatuses(
   kv: KVNamespace | undefined,
-  updates: Array<{ slug: string; status: string; fetchedAt: string }>,
+  updates: CloudflareSnapshotUpdate[],
 ): Promise<void> {
   if (!kv || updates.length === 0) return;
   const sites = await listSites(kv);
@@ -422,6 +445,16 @@ export async function setCloudflareStatuses(
     if (!site?.cloudflare) continue;
     site.cloudflare.status = u.status;
     site.cloudflare.fetchedAt = u.fetchedAt;
+    if (u.lastDeployAt) site.cloudflare.lastDeployAt = u.lastDeployAt;
+    if (u.analytics) {
+      if ('visitsPerDay' in u.analytics) {
+        site.cloudflare.visitsPerDay = u.analytics.visitsPerDay;
+        delete site.cloudflare.analyticsNote;
+      } else {
+        site.cloudflare.analyticsNote = u.analytics.note;
+        delete site.cloudflare.visitsPerDay;
+      }
+    }
     changed = true;
   }
   if (changed) await writeAll(kv, sites);

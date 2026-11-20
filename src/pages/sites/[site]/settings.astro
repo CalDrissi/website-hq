@@ -20,6 +20,11 @@ const { site: slug } = Astro.params;
 const env = await getEnv();
 const record = await getSiteBySlug(env.DATA, slug ?? '');
 
+// Unknown/deleted site → real 404 (branded 404.astro), not a soft-200 shell.
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
 const site: SiteSummary = {
   name: record?.name || slug || 'Site',
   url: record?.url || '',
@@ -136,6 +141,17 @@ const site: SiteSummary = {
     // --- Edit site (PATCH /api/sites/[slug]) ---
     const form = document.getElementById('edit-site-form');
     const msg = document.getElementById('edit-msg');
+
+    // Post-save confirmation: the save reloads with ?saved=1 (so the header /
+    // sidebar reflect the new name), then we flash "Saved ✓" and clean the URL.
+    if (msg && new URLSearchParams(window.location.search).get('saved') === '1') {
+      msg.textContent = 'Saved ✓';
+      msg.classList.add('ok');
+      msg.hidden = false;
+      window.history.replaceState(null, '', window.location.pathname);
+      setTimeout(function () { msg.hidden = true; msg.classList.remove('ok'); }, 2500);
+    }
+
     if (form) {
       form.addEventListener('submit', async function (e) {
         e.preventDefault();
@@ -153,10 +169,9 @@ const site: SiteSummary = {
           });
           const data = await res.json().catch(function () { return {}; });
           if (res.ok) {
-            msg.textContent = 'Saved.';
-            msg.hidden = false;
-            // Reflect the new name/url everywhere (header, sidebar).
-            window.location.reload();
+            // Reload with ?saved=1 so the fresh page (new name in header +
+            // sidebar) shows a visible "Saved ✓" confirmation flash.
+            window.location.href = window.location.pathname + '?saved=1';
           } else {
             msg.textContent = data.error || 'Failed to save.';
             msg.classList.add('err');
@@ -235,6 +250,7 @@ const site: SiteSummary = {
   .form-actions { display: flex; gap: 10px; margin-top: 4px; }
   .form-msg { font-size: 13px; color: var(--ax-text-2); margin: 6px 0; }
   .form-msg.err { color: var(--ax-error); }
+  .form-msg.ok { color: var(--ax-success); font-weight: 600; }
   .btn {
     height: 38px; padding: 0 16px; border-radius: var(--ax-r-el);
     border: 1px solid var(--ax-border); background: var(--ax-surface);

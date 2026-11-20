@@ -8,13 +8,23 @@
 // stays as-is and is retried next time).
 
 import type { RuntimeEnv } from './env';
-import { listSites, setCloudflareStatuses, type StoredSite } from './store';
+import {
+  listSites,
+  setCloudflareStatuses,
+  type CloudflareSnapshotUpdate,
+  type StoredSite,
+} from './store';
 import { resolveCloudflareAuth } from './connections';
 import { connectCloudflareProject } from '../cloudflare/project';
+import { getWorkerAnalytics } from './analytics';
 
 export const STATUS_STALE_AFTER_MS = 10 * 60 * 1000; // 10 min
 export const STATUS_REFRESH_MAX_SITES = 5;
 export const STATUS_REFRESH_TIMEOUT_MS = 3_000;
+/** Analytics (GraphQL) gets a slightly larger budget than the status check. */
+export const ANALYTICS_REFRESH_TIMEOUT_MS = 4_000;
+/** Days the visits/day average is computed over. */
+export const ANALYTICS_DAYS = 7;
 
 /** True when a site's stored CF status is missing a timestamp or older than 10 min. */
 export function isStatusStale(site: StoredSite, now: number = Date.now()): boolean {
@@ -41,9 +51,29 @@ export function pickStalest(
 }
 
 /**
+ * Map a failed analytics result onto a SHORT honest note for the fleet card.
+ * Exported for tests.
+ */
+export function analyticsNoteFor(result: {
+  needsToken?: boolean;
+  needsScope?: boolean;
+}): string {
+  if (result.needsToken) return 'analytics: no CF token';
+  if (result.needsScope) return 'analytics: token lacks Analytics:Read';
+  return 'analytics unavailable';
+}
+
+/**
  * Refresh stale Cloudflare status snapshots during fleet render. Returns the
  * number of snapshots updated. Silently no-ops when no CF token is resolvable
  * (the cards then honestly show the stored snapshot + its age).
+ *
+ * Alongside the status, each refresh also caches (same staleness rules, one
+ * KV write):
+ *  - the latest deploy timestamp (from the same CF project lookup), and
+ *  - visits/day for Worker sites (CF GraphQL analytics, avg over 7 days) —
+ *    or an honest note when analytics is unavailable. A fetch that misses its
+ *    time budget leaves the stored values untouched (retried next render).
  */
 export async function refreshStaleStatuses(env: RuntimeEnv): Promise<number> {
   const sites = await listSites(env.DATA);
@@ -54,16 +84,49 @@ export async function refreshStaleStatuses(env: RuntimeEnv): Promise<number> {
   if (!cf.token) return 0;
 
   const results = await Promise.all(
-    stale.map(async (site) => {
-      const name = site.cloudflare!.name;
+    stale.map(async (site): Promise<CloudflareSnapshotUpdate | null> => {
+      const conn = site.cloudflare!;
       try {
-        const result = await Promise.race([
-          connectCloudflareProject(name, cf.accountId, cf.token!),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), STATUS_REFRESH_TIMEOUT_MS)),
+        const [statusResult, analyticsResult] = await Promise.all([
+          Promise.race([
+            connectCloudflareProject(conn.name, cf.accountId, cf.token!),
+            new Promise<null>((resolve) =>
+              setTimeout(() => resolve(null), STATUS_REFRESH_TIMEOUT_MS),
+            ),
+          ]),
+          conn.kind === 'worker'
+            ? Promise.race([
+                getWorkerAnalytics(env, conn.name, ANALYTICS_DAYS),
+                new Promise<null>((resolve) =>
+                  setTimeout(() => resolve(null), ANALYTICS_REFRESH_TIMEOUT_MS),
+                ),
+              ]).catch(() => null)
+            : Promise.resolve(null),
         ]);
-        if (result && result.ok) {
-          return { slug: site.slug, status: result.project.status, fetchedAt: new Date().toISOString() };
+
+        if (!statusResult || !statusResult.ok) return null;
+
+        // Analytics outcome → cached number, honest note, or untouched (timeout).
+        let analytics: CloudflareSnapshotUpdate['analytics'];
+        if (conn.kind !== 'worker') {
+          analytics = { note: 'analytics not wired for Pages' };
+        } else if (analyticsResult) {
+          analytics = analyticsResult.ok
+            ? {
+                visitsPerDay: Math.round(
+                  analyticsResult.totalRequests / Math.max(1, analyticsResult.days),
+                ),
+              }
+            : { note: analyticsNoteFor(analyticsResult) };
         }
+
+        return {
+          slug: site.slug,
+          status: statusResult.project.status,
+          fetchedAt: new Date().toISOString(),
+          lastDeployAt: statusResult.project.latestDeployAt,
+          analytics,
+        };
       } catch {
         /* per-site refresh is best-effort */
       }

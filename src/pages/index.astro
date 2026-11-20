@@ -44,7 +44,7 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
 
 <FleetLayout
   title="All sites · Website HQ"
-  siteCount={total}
+  siteCount={allSites.length}
   tags={tags}
   siteOptions={allSites.map((s) => ({ slug: s.slug, name: s.name }))}
 >
@@ -60,7 +60,21 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
 
   {error && <p class="error-banner" role="alert">{error}</p>}
 
-  <FleetGrid sites={sites} />
+  {activeTag && (
+    <p class="filter-banner" role="status">
+      Filtered by tag: <strong>{activeTag}</strong>
+      <a class="filter-clear" href="/" title="Clear the tag filter" aria-label={`Clear the "${activeTag}" tag filter`}>clear ×</a>
+    </p>
+  )}
+
+  {activeTag && sites.length === 0 && allSites.length > 0 ? (
+    <p class="empty-filtered">
+      No sites with this tag. <a href="/">Clear the filter</a> to see all
+      {' '}{allSites.length} {allSites.length === 1 ? 'site' : 'sites'}.
+    </p>
+  ) : (
+    <FleetGrid sites={sites} />
+  )}
 
   <!-- Add-tag dialog: opened from a card's "+ tag" — the site is already known. -->
   <dialog class="dialog" id="tag-dialog">
@@ -132,16 +146,31 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
       el.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
+        const removedTag = el.getAttribute('data-tag');
         const res = await fetch('/api/tags', {
           method: 'DELETE',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             slug: el.getAttribute('data-slug'),
-            tag: el.getAttribute('data-tag'),
+            tag: removedTag,
           }),
         });
         if (res.ok) {
-          window.location.reload();
+          // Tag-filtered view: removing the active tag from the LAST visible
+          // card empties the filter — go back to the full roster instead of
+          // reloading into a false empty state.
+          const activeTag = new URLSearchParams(window.location.search).get('tag');
+          const visibleCards = document.querySelectorAll('.grid [role="listitem"]').length;
+          if (
+            activeTag &&
+            removedTag &&
+            activeTag.toLowerCase() === removedTag.toLowerCase() &&
+            visibleCards <= 1
+          ) {
+            window.location.href = '/';
+          } else {
+            window.location.reload();
+          }
         } else {
           const data = await res.json().catch(() => ({}));
           window.alert(data.error || 'Failed to remove tag.');
@@ -180,6 +209,35 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
 
   .hidden { display: none; }
   .tag-err { color: var(--ax-error); font-size: 13px; }
+
+  .filter-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: 999px;
+    padding: 6px 14px;
+    margin-bottom: 18px;
+    font-size: 13px;
+    color: var(--ax-text-2);
+  }
+  .filter-banner strong { color: var(--ax-text); }
+  .filter-clear {
+    color: var(--ax-text-3);
+    text-decoration: none;
+    border-left: 1px solid var(--ax-border);
+    padding-left: 10px;
+    margin-left: 2px;
+  }
+  .filter-clear:hover { color: var(--ax-error); }
+
+  .empty-filtered {
+    color: var(--ax-text-3);
+    padding: 40px 0;
+    font-size: 14px;
+  }
+  .empty-filtered a { color: var(--ax-info); }
 
   .error-banner {
     background: color-mix(in srgb, var(--ax-error) 10%, transparent);

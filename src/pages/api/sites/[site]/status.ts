@@ -40,7 +40,12 @@ export const POST: APIRoute = async ({ params }) => {
 
   const previous = site.cloudflare.status;
   try {
-    const updated = await setCloudflareStatus(env.DATA, slug, result.project.status);
+    const updated = await setCloudflareStatus(
+      env.DATA,
+      slug,
+      result.project.status,
+      result.project.latestDeployAt,
+    );
     return json({
       ok: true,
       status: result.project.status,

@@ -30,6 +30,11 @@ export const POST: APIRoute = async ({ request, url }) => {
     password = String(form.get('password') ?? '');
   }
 
+  // Sanitized ?next= target (internal paths only) — preserved through BOTH the
+  // success redirect and the failed-login retry round-trip.
+  let next = url.searchParams.get('next') || '/';
+  if (!next.startsWith('/') || next.startsWith('//')) next = '/';
+
   const ok =
     (await verifyUserPassword(env.DATA, username, password)) ||
     checkCredentials(env, username, password);
@@ -40,7 +45,9 @@ export const POST: APIRoute = async ({ request, url }) => {
         headers: { 'content-type': 'application/json' },
       });
     }
-    return new Response(null, { status: 302, headers: { Location: '/login?error=1' } });
+    const retry =
+      '/login?error=1' + (next !== '/' ? `&next=${encodeURIComponent(next)}` : '');
+    return new Response(null, { status: 302, headers: { Location: retry } });
   }
 
   const cookieVal = await createSession(env, username);
@@ -53,10 +60,6 @@ export const POST: APIRoute = async ({ request, url }) => {
 
   const secure = url.protocol === 'https:';
   const setCookie = sessionCookie(cookieVal, secure);
-
-  // Redirect target from ?next=, defaulting to /.
-  let next = url.searchParams.get('next') || '/';
-  if (!next.startsWith('/') || next.startsWith('//')) next = '/';
 
   if (wantsJson) {
     return new Response(JSON.stringify({ ok: true, next }), {

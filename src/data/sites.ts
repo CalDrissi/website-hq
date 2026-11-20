@@ -55,6 +55,28 @@ export function siteHref(site: Site): string {
   return `/sites/${site.slug}`;
 }
 
+/** "735/day" / "1.8k/day" label from the cached visits/day number. */
+export function visitsLabel(perDay: number): string {
+  if (perDay >= 1000) {
+    const k = perDay / 1000;
+    const s = k >= 100 ? String(Math.round(k)) : k.toFixed(1).replace(/\.0$/, '');
+    return `${s}k/day`;
+  }
+  return `${perDay}/day`;
+}
+
+/** Relative "2h ago" label for the stored last-deploy timestamp. */
+export function deployAgoLabel(iso: string, now: number = Date.now()): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return 'no deploy data';
+  const mins = Math.max(0, Math.floor((now - t) / 60_000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 // --- STUB roster (mirrors the HQ fleet mockup) --------------------------------
 // HARD RULE: no mock/fake data and no invented site names. The real roster comes
 // from the HQ data layer (D1, see src/lib/db/sites.ts) once a DB binding exists.
@@ -113,8 +135,18 @@ export async function loadSitesFromKV(kv: unknown): Promise<Site[]> {
     // Honest rollup from the STORED Cloudflare status — no hardcoded 'healthy'.
     status: statusFromCloudflare(r.cloudflare),
     issue: statusFromCloudflare(r.cloudflare) === 'down' ? 'Deploy failed' : undefined,
-    lastDeploy: '—',
-    visitsPerDay: '—',
+    // Real cached values (written by the fleet status refresh) — when a value
+    // is genuinely unavailable the label says WHY, never a bare "—".
+    lastDeploy: !r.cloudflare
+      ? 'not deployed'
+      : r.cloudflare.lastDeployAt
+        ? deployAgoLabel(r.cloudflare.lastDeployAt)
+        : 'no deploy data',
+    visitsPerDay: !r.cloudflare
+      ? 'no CF project'
+      : typeof r.cloudflare.visitsPerDay === 'number'
+        ? visitsLabel(r.cloudflare.visitsPerDay)
+        : (r.cloudflare.analyticsNote ?? 'analytics not fetched yet'),
     tags: r.tags,
     repo: r.repo
       ? { provider: r.repo.provider, fullName: r.repo.fullName, branch: r.repo.branch }

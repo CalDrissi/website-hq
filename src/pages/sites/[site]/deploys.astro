@@ -29,6 +29,11 @@ const { site: slug } = Astro.params;
 const env = await getEnv();
 const record = await getSiteBySlug(env.DATA, slug ?? '');
 
+// Unknown/deleted site → real 404 (branded 404.astro), not a soft-200 shell.
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
 const site: SiteSummary = {
   name: record?.name || slug || 'Site',
   url: record?.url || '',
@@ -282,6 +287,24 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
             )}
           </div>
           <p class="action-msg" id="ci-msg" role="status" hidden></p>
+
+          {ciCommitSupported && !ci.hasGitlabCi && (
+            <dialog class="dialog" id="ci-confirm-dialog">
+              <form class="dialog-form" method="dialog">
+                <h2>Commit CI template?</h2>
+                <p class="muted">
+                  This will commit <code>.gitlab-ci.yml</code> to branch
+                  <strong> {record.repo.branch}</strong> of
+                  <strong> {record.repo.fullName}</strong> — a real commit on the
+                  repo. On the next push, the pipeline will run a wrangler deploy.
+                </p>
+                <div class="dialog-actions">
+                  <button type="button" class="btn" id="ci-confirm-cancel">Cancel</button>
+                  <button type="button" class="btn primary" id="ci-confirm-go">Commit to repo</button>
+                </div>
+              </form>
+            </dialog>
+          )}
         </div>
       )}
     </section>
@@ -293,54 +316,97 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
     const tpl = document.getElementById('ci-template');
     const copyBtn = document.getElementById('ci-copy');
     const commitBtn = document.getElementById('ci-commit');
+    const confirmDialog = document.getElementById('ci-confirm-dialog');
     const msg = document.getElementById('ci-msg');
     if (!tpl) return;
 
+    // Render a message; any "/settings" in the text becomes a real Settings link.
     function show(text, isErr) {
       if (!msg) return;
-      msg.textContent = text;
+      msg.textContent = '';
       msg.classList.toggle('is-err', Boolean(isErr));
+      const parts = String(text).split('/settings');
+      parts.forEach(function (part, i) {
+        if (i > 0) {
+          const a = document.createElement('a');
+          a.href = '/settings';
+          a.textContent = 'Settings';
+          msg.append(a);
+        }
+        msg.append(part);
+      });
       msg.hidden = false;
     }
 
     if (copyBtn) {
+      // Flash "Copied ✓" for ~2s. Clipboard API first; hidden-textarea
+      // execCommand fallback for contexts where the API is unavailable/denied.
+      function flashCopied() {
+        copyBtn.textContent = 'Copied ✓';
+        setTimeout(function () { copyBtn.textContent = 'Copy template'; }, 2000);
+      }
       copyBtn.addEventListener('click', async function () {
+        const text = tpl.textContent || '';
         try {
-          await navigator.clipboard.writeText(tpl.textContent || '');
-          copyBtn.textContent = 'Copied ✓';
-          setTimeout(function () { copyBtn.textContent = 'Copy template'; }, 1800);
+          await navigator.clipboard.writeText(text);
+          flashCopied();
         } catch (err) {
-          show('Copy failed: ' + err.message, true);
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            const ok = document.execCommand('copy');
+            document.body.removeChild(ta);
+            if (ok) flashCopied();
+            else show('Copy failed: ' + err.message, true);
+          } catch (err2) {
+            show('Copy failed: ' + err2.message, true);
+          }
         }
       });
     }
 
-    if (commitBtn && !commitBtn.disabled) {
-      commitBtn.addEventListener('click', async function () {
-        commitBtn.disabled = true;
-        show('Committing .gitlab-ci.yml…', false);
-        try {
-          const res = await fetch('/api/sites/' + encodeURIComponent(ciSlug) + '/content', {
-            method: 'PUT',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              path: '.gitlab-ci.yml',
-              content: tpl.textContent || '',
-              create: !ciHasFile,
-              baseRef: '',
-            }),
-          });
-          const data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.ok) {
-            show('Committed .gitlab-ci.yml' + (data.commit && data.commit.shortId ? ' (' + data.commit.shortId + ').' : '.'), false);
-          } else {
-            show(data.error || ('Commit failed (HTTP ' + res.status + ').'), true);
-            commitBtn.disabled = false;
-          }
-        } catch (err) {
-          show('Commit failed: ' + err.message, true);
+    async function doCommit() {
+      commitBtn.disabled = true;
+      show('Committing .gitlab-ci.yml…', false);
+      try {
+        const res = await fetch('/api/sites/' + encodeURIComponent(ciSlug) + '/content', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            path: '.gitlab-ci.yml',
+            content: tpl.textContent || '',
+            create: !ciHasFile,
+            baseRef: '',
+          }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (res.ok && data.ok) {
+          show('Committed .gitlab-ci.yml' + (data.commit && data.commit.shortId ? ' (' + data.commit.shortId + ').' : '.'), false);
+        } else {
+          show(data.error || ('Commit failed (HTTP ' + res.status + ').'), true);
           commitBtn.disabled = false;
         }
+      } catch (err) {
+        show('Commit failed: ' + err.message, true);
+        commitBtn.disabled = false;
+      }
+    }
+
+    // "Commit to repo" is a real write to the user's repo — always confirm first.
+    if (commitBtn && !commitBtn.disabled && confirmDialog) {
+      commitBtn.addEventListener('click', function () {
+        confirmDialog.showModal();
+      });
+      document.getElementById('ci-confirm-cancel').addEventListener('click', function () {
+        confirmDialog.close();
+      });
+      document.getElementById('ci-confirm-go').addEventListener('click', function () {
+        confirmDialog.close();
+        doCommit();
       });
     }
   })();
@@ -472,6 +538,17 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
   .hist td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--ax-border); color: var(--ax-text); }
   .hist tr:last-child td { border-bottom: none; }
   .hist code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text);
+    width: min(92vw, 440px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-form code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .dialog-form strong { color: var(--ax-text); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
   .ci-panel { margin-top: 16px; }
   .ci-note { margin: 12px 0; }
   .ci-note a { color: var(--ax-info); }

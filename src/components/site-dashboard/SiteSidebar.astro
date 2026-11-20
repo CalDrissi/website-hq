@@ -114,6 +114,11 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
       </nav>
     </>
   ))}
+
+  <div class="grow-sp"></div>
+  <form method="post" action="/api/logout" class="logout-form">
+    <button type="submit" class="logout">Sign out</button>
+  </form>
 </aside>
 
 <style>
@@ -270,6 +275,22 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
     letter-spacing: .06em;
     padding: 16px 10px 6px;
   }
+
+  /* Sign out pinned to the sidebar footer (same pattern as the fleet sidebar). */
+  .grow-sp { flex: 1; }
+  .logout-form { padding: 8px 10px 0; }
+  .logout {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    color: var(--ax-text-3);
+    font: inherit;
+    font-size: 13px;
+    padding: 7px 0;
+    cursor: pointer;
+  }
+  .logout:hover { color: var(--ax-text); }
 </style>
 
 <script>

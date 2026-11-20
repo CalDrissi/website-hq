@@ -28,6 +28,8 @@ export interface CloudflareProjectMeta {
   name: string;
   /** Normalized latest deploy status, e.g. 'live' | 'building' | 'none'. */
   status: string;
+  /** ISO timestamp of the latest deploy, when the API exposes one. */
+  latestDeployAt?: string;
 }
 
 export type CloudflareConnectResult =
@@ -83,19 +85,21 @@ export async function connectCloudflareProject(
       `/accounts/${account}/pages/projects/${encodeURIComponent(name)}`,
     );
 
-    // Pull the latest production deployment to compute status.
+    // Pull the latest production deployment to compute status + timestamp.
     let status = 'none';
+    let latestDeployAt: string | undefined;
     try {
       const pages = new CloudflarePagesClient(client);
       const latest = await pages.getLatestDeployment(project.name, 'production');
       status = latest ? deriveDeployState(latest) : 'none';
+      latestDeployAt = latest?.created_on || undefined;
     } catch {
       status = 'unknown';
     }
 
     return {
       ok: true,
-      project: { kind: 'pages', projectId: project.id, name: project.name, status },
+      project: { kind: 'pages', projectId: project.id, name: project.name, status, latestDeployAt },
     };
   } catch (err) {
     const pagesErr = err;
@@ -116,6 +120,17 @@ export async function connectCloudflareProject(
     );
     const match = (scripts ?? []).find((s) => s.id === name);
     if (match) {
+      // Best-effort latest-deploy timestamp from the Workers deployments API
+      // (the token may lack that read permission — then it's honestly absent).
+      let latestDeployAt: string | undefined;
+      try {
+        const result = await client.request<{
+          deployments?: Array<{ created_on?: string }>;
+        }>(`/accounts/${account}/workers/scripts/${encodeURIComponent(name)}/deployments`);
+        latestDeployAt = result?.deployments?.[0]?.created_on || undefined;
+      } catch {
+        /* deploy timestamp is best-effort */
+      }
       return {
         ok: true,
         project: {
@@ -125,6 +140,7 @@ export async function connectCloudflareProject(
           // The Workers script API has no per-deploy pipeline state; a deployed
           // script that exists on the account is live.
           status: 'live',
+          latestDeployAt,
         },
       };
     }

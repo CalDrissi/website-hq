@@ -6,8 +6,8 @@
  * (Git repo · Cloudflare project · live site) loaded from the FULL stored
  * record (KV via getSiteBySlug) plus the interactive sitemap diagram island.
  *
- * HARD RULE: no mock/fake data. When no record exists for the slug this renders
- * a TRUE empty state — never invented stats or brands.
+ * HARD RULE: no mock/fake data. When no record exists for the slug this returns
+ * a REAL 404 (branded 404.astro) — never a soft-200 shell or invented stats.
  */
 import SiteDashboardLayout from '../../layouts/SiteDashboardLayout.astro';
 import SitemapDiagramSlot from '../../components/site-dashboard/SitemapDiagramSlot.astro';
@@ -24,6 +24,12 @@ const { site: slug } = Astro.params;
 const env = await getEnv();
 const record = await getSiteBySlug(env.DATA, slug ?? '');
 
+// Unknown/deleted site → a REAL 404 (renders the branded src/pages/404.astro),
+// never a soft-200 dashboard shell for a site that doesn't exist.
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
 // Honest visit metrics: real CF GraphQL Workers analytics for worker sites.
 // Pages projects aren't wired for analytics yet — the card says so.
 let analytics: WorkerAnalyticsResult | null = null;
@@ -31,33 +37,22 @@ if (record?.cloudflare?.kind === 'worker') {
   analytics = await getWorkerAnalytics(env, record.cloudflare.name, 7);
 }
 
-// SiteSummary for the sidebar. When there is no record yet we show the slug as a
-// neutral label rather than inventing a name — true empty state.
+// SiteSummary for the sidebar.
 const site: SiteSummary = {
-  name: record?.name || slug || 'Site',
-  url: record?.url || '',
+  name: record.name || slug || 'Site',
+  url: record.url || '',
   slug,
   allSitesHref: '/',
 };
 
-const hasData = record !== null;
-
 // Minimal repo ref serialized into the sitemap island — powers the info
 // panel's "Open in GitLab ↗" link and "Edit page" action.
-const repoRef = record?.repo
+const repoRef = record.repo
   ? { provider: record.repo.provider, url: record.repo.url, branch: record.repo.branch }
   : null;
 ---
 
 <SiteDashboardLayout site={site} title="Dashboard" activePage="dashboard">
-  {!hasData && (
-    <div class="empty-note">
-      No data for <strong>{slug}</strong> yet. Add this site through the
-      onboarding wizard (<a href="/sites/new">+ Add website</a>) to populate its
-      dashboard. Site records live in the HQ KV store.
-    </div>
-  )}
-
   {record && (
     <div class="conn-cards">
       <section class="conn-card" aria-label="Git repository connection">
@@ -144,19 +139,6 @@ const repoRef = record?.repo
 </SiteDashboardLayout>
 
 <style>
-  .empty-note {
-    background: var(--ax-surface);
-    border: 1px solid var(--ax-border);
-    border-radius: var(--ax-r-box);
-    padding: 14px 16px;
-    margin-bottom: 18px;
-    color: var(--ax-text-2);
-    font-size: 13.5px;
-    line-height: 1.5;
-  }
-  .empty-note strong { color: var(--ax-text); }
-  .empty-note a { color: var(--ax-info); }
-
   .conn-cards {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

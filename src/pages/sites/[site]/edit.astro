@@ -27,6 +27,11 @@ const path = Astro.url.searchParams.get('path') ?? '';
 const env = await getEnv();
 const record = await getSiteBySlug(env.DATA, slug ?? '');
 
+// Unknown/deleted site → real 404 (branded 404.astro), not a soft-200 shell.
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
 const site: SiteSummary = {
   name: record?.name || slug || 'Site',
   url: record?.url || '',
@@ -135,7 +140,18 @@ const editorConfig = file && slug ? { slug, path, baseRef: file.baseRef } : null
         };
         if (!res.ok) {
           status.className = 'status status-error';
-          status.textContent = body.error || `Commit failed (${res.status}).`;
+          // Render "/settings" in token-scope errors as a real Settings link.
+          const errText = body.error || `Commit failed (${res.status}).`;
+          status.textContent = '';
+          errText.split('/settings').forEach((part, i) => {
+            if (i > 0) {
+              const link = document.createElement('a');
+              link.href = '/settings';
+              link.textContent = 'Settings';
+              status.appendChild(link);
+            }
+            status.append(part);
+          });
           if (body.conflict) {
             status.textContent += ' ';
             const reload = document.createElement('a');

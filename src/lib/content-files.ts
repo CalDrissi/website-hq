@@ -22,12 +22,13 @@ import { resolveGitLabAuth, resolveGitHubAuth } from './connections';
 
 const FETCH_TIMEOUT_MS = 15_000;
 
-/** Exact message surfaced when the GitLab token can read but not write. */
+/** Exact message surfaced when the GitLab token can read but not write.
+ *  UI surfaces render "/settings" as a real Settings link. */
 export const GITLAB_WRITE_SCOPE_ERROR =
-  'your GitLab token lacks write (api) scope — update it in /settings';
+  'Your GitLab token lacks write (api) scope — update it in /settings';
 /** GitHub counterpart (contents:write / repo scope missing). */
 export const GITHUB_WRITE_SCOPE_ERROR =
-  'your GitHub token lacks write (repo contents) scope — update it in /settings';
+  'Your GitHub token lacks write (repo contents) scope — update it in /settings';
 /** Honest conflict message when the provider rejects a stale base ref. */
 export const CONFLICT_ERROR =
   'file changed upstream — someone committed to this file since you opened it. Reload the editor and re-apply your change.';
