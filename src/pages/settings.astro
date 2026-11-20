@@ -1,0 +1,284 @@
+---
+/**
+ * App-level Settings — route /settings.
+ *
+ * Connections: paste provider tokens in-app (GitLab, GitHub, Cloudflare).
+ * Each token is validated against the real provider identity API and stored
+ * AES-GCM-encrypted in KV (never plaintext, never logged, never echoed back —
+ * only a masked preview). Runtime token resolution everywhere is: in-app
+ * connection first, Worker-secret env fallback second — so pasting tokens here
+ * makes the app fully self-serve, and a configured Worker secret keeps working
+ * until a connection replaces it.
+ */
+import FleetLayout from '../layouts/FleetLayout.astro';
+import { getEnv } from '../lib/env';
+import { loadSitesFromKV } from '../data/sites';
+import { readConnections } from '../lib/connections';
+
+export const prerender = false;
+
+const env = await getEnv();
+const allSites = await loadSitesFromKV(env.DATA);
+const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a, b) =>
+  a.localeCompare(b),
+);
+
+const stored = await readConnections(env.DATA);
+
+interface CardState {
+  connected: boolean;
+  username?: string;
+  masked?: string;
+  connectedAt?: string;
+  baseUrl?: string | null;
+  accountId?: string | null;
+  envFallback: boolean;
+}
+
+const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
+  gitlab: {
+    connected: Boolean(stored.gitlab),
+    username: stored.gitlab?.username,
+    masked: stored.gitlab?.masked,
+    connectedAt: stored.gitlab?.connectedAt,
+    baseUrl: stored.gitlab?.baseUrl ?? null,
+    envFallback: Boolean((env.GITLAB_TOKEN ?? '').trim()),
+  },
+  github: {
+    connected: Boolean(stored.github),
+    username: stored.github?.username,
+    masked: stored.github?.masked,
+    connectedAt: stored.github?.connectedAt,
+    envFallback: Boolean((env.GITHUB_TOKEN ?? '').trim()),
+  },
+  cloudflare: {
+    connected: Boolean(stored.cloudflare),
+    username: stored.cloudflare?.username,
+    masked: stored.cloudflare?.masked,
+    connectedAt: stored.cloudflare?.connectedAt,
+    accountId: stored.cloudflare?.accountId ?? null,
+    envFallback: Boolean((env.CF_API_TOKEN ?? '').trim()),
+  },
+};
+---
+
+<FleetLayout
+  title="Settings · Website HQ"
+  siteCount={allSites.length}
+  tags={tags}
+  siteOptions={allSites.map((s) => ({ slug: s.slug, name: s.name }))}
+  active="settings"
+>
+  <header class="topbar">
+    <h1>Settings</h1>
+  </header>
+
+  <section class="section">
+    <h2>Connections</h2>
+    <p class="section-sub">
+      Provider tokens pasted here are validated against the provider, stored
+      encrypted, and used everywhere in the app (onboarding, sitemap, deploys).
+      When no connection is set, the Worker-secret fallback (if configured) is
+      used.
+    </p>
+
+    <div class="cards">
+      <!-- GitLab -->
+      <article class="card" data-provider="gitlab">
+        <h3>GitLab</h3>
+        {cards.gitlab.connected ? (
+          <div class="connected" data-state="connected">
+            <p class="ok">Connected as <strong>{cards.gitlab.username}</strong></p>
+            <p class="meta">Token {cards.gitlab.masked}{cards.gitlab.baseUrl ? ` · ${cards.gitlab.baseUrl}` : ' · gitlab.com'}</p>
+            <button type="button" class="btn" data-disconnect="gitlab">Disconnect</button>
+          </div>
+        ) : (
+          <p class="meta">
+            {cards.gitlab.envFallback
+              ? 'Not connected in-app — using the GITLAB_TOKEN Worker secret as fallback.'
+              : 'Not connected.'}
+          </p>
+        )}
+        <form class="conn-form" data-provider="gitlab">
+          <label>
+            GitLab URL <span class="hint">(leave empty for gitlab.com)</span>
+            <input type="url" name="baseUrl" placeholder="https://gitlab.example.com" value={cards.gitlab.baseUrl ?? ''} />
+          </label>
+          <label>
+            Personal access token <span class="hint">(api or read_api scope)</span>
+            <input type="password" name="token" autocomplete="off" placeholder="glpat-…" required />
+          </label>
+          <p class="form-msg" role="alert" hidden></p>
+          <button type="submit" class="btn primary">
+            {cards.gitlab.connected ? 'Replace token' : 'Connect'}
+          </button>
+        </form>
+      </article>
+
+      <!-- GitHub -->
+      <article class="card" data-provider="github">
+        <h3>GitHub</h3>
+        {cards.github.connected ? (
+          <div class="connected" data-state="connected">
+            <p class="ok">Connected as <strong>{cards.github.username}</strong></p>
+            <p class="meta">Token {cards.github.masked}</p>
+            <button type="button" class="btn" data-disconnect="github">Disconnect</button>
+          </div>
+        ) : (
+          <p class="meta">
+            {cards.github.envFallback
+              ? 'Not connected in-app — using the GITHUB_TOKEN Worker secret as fallback.'
+              : 'Not connected.'}
+          </p>
+        )}
+        <form class="conn-form" data-provider="github">
+          <label>
+            Personal access token <span class="hint">(repo read access)</span>
+            <input type="password" name="token" autocomplete="off" placeholder="ghp_… / github_pat_…" required />
+          </label>
+          <p class="form-msg" role="alert" hidden></p>
+          <button type="submit" class="btn primary">
+            {cards.github.connected ? 'Replace token' : 'Connect'}
+          </button>
+        </form>
+      </article>
+
+      <!-- Cloudflare -->
+      <article class="card" data-provider="cloudflare">
+        <h3>Cloudflare</h3>
+        {cards.cloudflare.connected ? (
+          <div class="connected" data-state="connected">
+            <p class="ok">Connected: <strong>{cards.cloudflare.username}</strong></p>
+            <p class="meta">Token {cards.cloudflare.masked}{cards.cloudflare.accountId ? ` · account ${cards.cloudflare.accountId}` : ''}</p>
+            <button type="button" class="btn" data-disconnect="cloudflare">Disconnect</button>
+          </div>
+        ) : (
+          <p class="meta">
+            {cards.cloudflare.envFallback
+              ? 'Not connected in-app — using the CF_API_TOKEN Worker secret as fallback.'
+              : 'Not connected.'}
+          </p>
+        )}
+        <form class="conn-form" data-provider="cloudflare">
+          <label>
+            API token <span class="hint">(Pages/Workers read, deploy for triggers)</span>
+            <input type="password" name="token" autocomplete="off" placeholder="Cloudflare API token" required />
+          </label>
+          <label>
+            Account id <span class="hint">(leave empty for this Worker's account)</span>
+            <input type="text" name="accountId" autocomplete="off" placeholder="32-char hex account id" value={cards.cloudflare.accountId ?? ''} />
+          </label>
+          <p class="form-msg" role="alert" hidden></p>
+          <button type="submit" class="btn primary">
+            {cards.cloudflare.connected ? 'Replace token' : 'Connect'}
+          </button>
+        </form>
+      </article>
+    </div>
+  </section>
+</FleetLayout>
+
+<script is:inline>
+  (function () {
+    // Connect / replace: validate server-side, store encrypted, reload on success.
+    document.querySelectorAll('.conn-form').forEach(function (form) {
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const provider = form.getAttribute('data-provider');
+        const msg = form.querySelector('.form-msg');
+        const btn = form.querySelector('button[type="submit"]');
+        const payload = { provider: provider };
+        const tokenInput = form.querySelector('input[name="token"]');
+        payload.token = tokenInput ? tokenInput.value.trim() : '';
+        const baseUrlInput = form.querySelector('input[name="baseUrl"]');
+        if (baseUrlInput) payload.baseUrl = baseUrlInput.value.trim();
+        const accountInput = form.querySelector('input[name="accountId"]');
+        if (accountInput) payload.accountId = accountInput.value.trim();
+
+        msg.hidden = true;
+        btn.disabled = true;
+        btn.textContent = 'Validating…';
+        try {
+          const res = await fetch('/api/connections', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            msg.textContent = data.error || 'Validation failed.';
+            msg.hidden = false;
+            btn.disabled = false;
+            btn.textContent = 'Connect';
+          }
+        } catch (err) {
+          msg.textContent = 'Request failed: ' + err.message;
+          msg.hidden = false;
+          btn.disabled = false;
+          btn.textContent = 'Connect';
+        }
+      });
+    });
+
+    // Disconnect: remove the stored connection (env fallback takes over if set).
+    document.querySelectorAll('[data-disconnect]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        const provider = btn.getAttribute('data-disconnect');
+        btn.disabled = true;
+        const res = await fetch('/api/connections', {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ provider: provider }),
+        });
+        if (res.ok) {
+          window.location.reload();
+        } else {
+          const data = await res.json().catch(function () { return {}; });
+          window.alert(data.error || 'Failed to disconnect.');
+          btn.disabled = false;
+        }
+      });
+    });
+  })();
+</script>
+
+<style>
+  .topbar { display: flex; align-items: center; margin-bottom: 8px; }
+  .topbar h1 { font-size: 22px; font-weight: 700; }
+  .section { margin-top: 18px; }
+  .section h2 { font-size: 16px; font-weight: 700; margin-bottom: 6px; }
+  .section-sub { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; max-width: 640px; margin-bottom: 18px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+  .card {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 18px 20px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card h3 { font-size: 14px; font-weight: 700; }
+  .meta { color: var(--ax-text-3); font-size: 12.5px; line-height: 1.5; }
+  .ok { color: var(--ax-text); font-size: 13.5px; }
+  .connected { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+
+  .conn-form { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--ax-border); padding-top: 12px; }
+  .conn-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--ax-text-2); }
+  .conn-form .hint { color: var(--ax-text-3); font-weight: 400; }
+  .conn-form input {
+    height: 36px; padding: 0 11px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 13.5px;
+  }
+  .form-msg { color: var(--ax-error); font-size: 12.5px; }
+  .btn {
+    height: 36px; padding: 0 14px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    align-self: flex-start;
+  }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .btn:disabled { opacity: .55; cursor: default; }
+</style>

@@ -56,7 +56,7 @@ export async function connectCloudflareProject(
       ok: false,
       needsToken: true,
       error:
-        'Cloudflare is not connected. Set the CF_API_TOKEN (and CF_ACCOUNT_ID) Worker secret to validate a Cloudflare project.',
+        'Cloudflare is not connected. Add a Cloudflare API token (+ account id) in Settings → Connections (/settings).',
     };
   }
   if (!name) {

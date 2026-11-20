@@ -12,7 +12,9 @@
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
 import { getSiteBySlug } from '../../../lib/store';
-import { getEnv, getCfAccountId } from '../../../lib/env';
+import { getEnv } from '../../../lib/env';
+import { resolveCloudflareAuth } from '../../../lib/connections';
+import { getTriggerCapability } from '../../../lib/deploy-actions';
 import { connectCloudflareProject } from '../../../cloudflare/project';
 import { CloudflareClient } from '../../../cloudflare/client';
 import { CloudflarePagesClient } from '../../../cloudflare/pages';
@@ -32,8 +34,16 @@ const site: SiteSummary = {
   allSitesHref: '/',
 };
 
-const accountId = getCfAccountId(env);
-const token = (env.CF_API_TOKEN ?? '').trim();
+// Token resolution: in-app Cloudflare connection first, CF_API_TOKEN fallback.
+const cfAuth = await resolveCloudflareAuth(env);
+const accountId = cfAuth.accountId;
+const token = cfAuth.token ?? '';
+
+// Can this site's deploy be triggered, and how? (honest capability — e.g. a
+// GitLab-hosted Worker needs a real .gitlab-ci.yml in the repo).
+const capability = record
+  ? await getTriggerCapability(env, record)
+  : { canTrigger: false as const, reason: 'Unknown site.' };
 
 // Bind fetch to globalThis — an unbound reference throws "Illegal invocation"
 // on the Workers runtime when called as a method.
@@ -135,17 +145,43 @@ if (record?.cloudflare && token) {
       </p>
     ) : (
       <div>
+        <div class="actions">
+          <button
+            type="button"
+            class="btn primary"
+            id="trigger-deploy"
+            disabled={!capability.canTrigger}
+            title={capability.canTrigger ? 'Trigger a new deploy' : capability.reason}
+            data-slug={slug}
+          >Trigger deploy</button>
+          <button type="button" class="btn" id="refresh-status" data-slug={slug}>Refresh status</button>
+          {!capability.canTrigger && capability.reason && (
+            <span class="reason" id="trigger-reason">{capability.reason}</span>
+          )}
+        </div>
+        <p class="action-msg" id="action-msg" role="status" hidden></p>
+
         <div class="row">
           <span class="k">Project</span>
           <span class="v">{record.cloudflare.name} ({record.cloudflare.kind})</span>
         </div>
         <div class="row">
           <span class="k">Latest status</span>
-          <span class="v">
+          <span class="v" id="status-value">
             {liveStatus ?? record.cloudflare.status}
             {liveStatus && liveStatus !== record.cloudflare.status && <em> (live)</em>}
           </span>
         </div>
+        {capability.canTrigger && capability.method && (
+          <div class="row">
+            <span class="k">Trigger via</span>
+            <span class="v">
+              {capability.method === 'gitlab-pipeline'
+                ? `GitLab CI pipeline on ${record.repo?.fullName ?? 'the connected repo'} (${record.repo?.branch ?? 'default branch'})`
+                : 'Cloudflare Pages deployments API'}
+            </span>
+          </div>
+        )}
         {cfError && <p class="err">Cloudflare: {cfError}</p>}
 
         <h3>History</h3>
@@ -180,7 +216,111 @@ if (record?.cloudflare && token) {
   </section>
 </SiteDashboardLayout>
 
+<script is:inline define:vars={{ slug: slug ?? '' }}>
+  (function () {
+    if (!slug) return;
+    const msg = document.getElementById('action-msg');
+    function show(text, isErr) {
+      if (!msg) return;
+      msg.textContent = text;
+      msg.classList.toggle('is-err', Boolean(isErr));
+      msg.hidden = false;
+    }
+    // Render a success message that may include a real pipeline/deploy link.
+    function showWithLink(text, href, label) {
+      if (!msg) return;
+      msg.textContent = '';
+      msg.classList.remove('is-err');
+      msg.append(text + ' ');
+      if (href) {
+        const a = document.createElement('a');
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noreferrer';
+        a.textContent = label + ' ↗';
+        msg.append(a);
+      }
+      msg.hidden = false;
+    }
+
+    const trigger = document.getElementById('trigger-deploy');
+    if (trigger && !trigger.disabled) {
+      trigger.addEventListener('click', async function () {
+        trigger.disabled = true;
+        show('Triggering deploy…', false);
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/deploy', {
+            method: 'POST',
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            if (data.method === 'gitlab-pipeline' && data.pipeline) {
+              showWithLink(
+                'Pipeline #' + data.pipeline.id + ' created (' + data.pipeline.status + ').',
+                data.pipeline.url,
+                'open pipeline'
+              );
+            } else if (data.deployment) {
+              showWithLink(
+                'Pages deployment ' + data.deployment.id + ' created (' + data.deployment.state + ').',
+                data.deployment.url,
+                'open deployment'
+              );
+            } else {
+              show('Deploy triggered.', false);
+            }
+          } else {
+            show(data.error || 'Failed to trigger deploy.', true);
+          }
+        } finally {
+          trigger.disabled = false;
+        }
+      });
+    }
+
+    const refresh = document.getElementById('refresh-status');
+    if (refresh) {
+      refresh.addEventListener('click', async function () {
+        refresh.disabled = true;
+        show('Refreshing status…', false);
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/status', {
+            method: 'POST',
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            const statusEl = document.getElementById('status-value');
+            if (statusEl) statusEl.textContent = data.status;
+            show(
+              data.changed
+                ? 'Status updated: ' + data.previous + ' → ' + data.status + ' (snapshot saved).'
+                : 'Status unchanged: ' + data.status + ' (snapshot saved).',
+              false
+            );
+          } else {
+            show(data.error || 'Failed to refresh status.', true);
+          }
+        } finally {
+          refresh.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
+
 <style>
+  .actions { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .btn {
+    height: 36px; padding: 0 14px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .reason { color: var(--ax-text-3); font-size: 12.5px; }
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 0 0 12px; }
+  .action-msg.is-err { color: var(--ax-error); }
+  .action-msg a { color: var(--ax-info); }
   .panel {
     background: var(--ax-surface);
     border: 1px solid var(--ax-border);

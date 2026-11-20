@@ -121,9 +121,7 @@ export async function connectGitLabRepo(
       ok: false,
       needsToken: true,
       error:
-        'No GitLab token configured. Set the GITLAB_TOKEN Worker secret (npx wrangler secret put GITLAB_TOKEN). ' +
-        'Self-hosted GitLab? Set BOTH secrets: GITLAB_URL (e.g. https://gitlab.example.com — npx wrangler secret put GITLAB_URL) ' +
-        'and GITLAB_TOKEN (npx wrangler secret put GITLAB_TOKEN).',
+        'GitLab is not connected. Add a GitLab token (and, for self-hosted GitLab, its URL) in Settings → Connections (/settings).',
     };
   }
 

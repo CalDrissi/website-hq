@@ -20,7 +20,7 @@
 
 import type { RuntimeEnv } from './env';
 import { getSiteBySlug, type StoredSite } from './store';
-import { normalizeGitLabUrl } from '../gitlab/repo';
+import { resolveGitLabAuth, resolveGitHubAuth } from './connections';
 import { buildSitemapFromFileList } from '../sitemap/route-mapping';
 import type { Sitemap, SitemapPage } from '../sitemap/types';
 
@@ -150,17 +150,29 @@ export async function getSitemapForSite(env: RuntimeEnv, slug: string): Promise<
 
   let listing: { ok: true; files: string[] } | { ok: false; status: number; error: string };
   if (provider === 'gitlab') {
-    const token = (env.GITLAB_TOKEN ?? '').trim();
-    if (!token) {
-      return { ok: false, status: 409, error: 'No GitLab token configured (Worker secret GITLAB_TOKEN).', site };
+    // In-app connection first, GITLAB_TOKEN env fallback.
+    const auth = await resolveGitLabAuth(env);
+    if (!auth.token) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'GitLab is not connected — add a token in Settings → Connections (/settings).',
+        site,
+      };
     }
-    listing = await listGitLabTree(fullName, branch, token, normalizeGitLabUrl(env.GITLAB_URL));
+    listing = await listGitLabTree(fullName, branch, auth.token, auth.baseUrl);
   } else if (provider === 'github') {
-    const token = (env.GITHUB_TOKEN ?? '').trim();
-    if (!token) {
-      return { ok: false, status: 409, error: 'No GitHub token configured (Worker secret GITHUB_TOKEN).', site };
+    // In-app connection first, GITHUB_TOKEN env fallback.
+    const auth = await resolveGitHubAuth(env);
+    if (!auth.token) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'GitHub is not connected — add a token in Settings → Connections (/settings).',
+        site,
+      };
     }
-    listing = await listGitHubTree(fullName, branch, token);
+    listing = await listGitHubTree(fullName, branch, auth.token);
   } else {
     return { ok: false, status: 422, error: `Unsupported repo provider "${provider}".`, site };
   }

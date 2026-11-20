@@ -1,0 +1,88 @@
+// /api/sites/[site] — GET one site, PATCH edit (name / production URL),
+// DELETE remove from the HQ roster.
+//
+// Auth: gated by src/middleware.ts like every /api route (401 unauthenticated).
+// DELETE is HQ-side only: it removes the KV record (and the cached sitemap) —
+// the Git repo and the Cloudflare project are never touched.
+import type { APIRoute } from 'astro';
+import { getEnv } from '../../../../lib/env';
+import {
+  getSiteBySlug,
+  updateSiteBySlug,
+  deleteSiteBySlug,
+  StoreError,
+} from '../../../../lib/store';
+
+export const prerender = false;
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+export const GET: APIRoute = async ({ params }) => {
+  const env = await getEnv();
+  const site = await getSiteBySlug(env.DATA, params.site ?? '');
+  if (!site) return json({ error: 'Site not found.' }, 404);
+  return json({ site });
+};
+
+export const PATCH: APIRoute = async ({ params, request }) => {
+  const env = await getEnv();
+  const slug = params.site ?? '';
+
+  let body: { name?: unknown; url?: unknown };
+  try {
+    body = (await request.json()) as { name?: unknown; url?: unknown };
+  } catch {
+    return json({ error: 'Invalid JSON body.' }, 400);
+  }
+
+  const patch: { name?: string; url?: string } = {};
+  if (body.name !== undefined) {
+    if (typeof body.name !== 'string') return json({ error: 'name must be a string.' }, 400);
+    patch.name = body.name;
+  }
+  if (body.url !== undefined) {
+    if (typeof body.url !== 'string') return json({ error: 'url must be a string.' }, 400);
+    patch.url = body.url;
+  }
+  if (patch.name === undefined && patch.url === undefined) {
+    return json({ error: 'Nothing to update — provide name and/or url.' }, 400);
+  }
+
+  try {
+    const site = await updateSiteBySlug(env.DATA, slug, patch);
+    return json({ ok: true, site });
+  } catch (err) {
+    if (err instanceof StoreError) {
+      return json({ error: err.message }, err.message === 'Site not found.' ? 404 : 400);
+    }
+    return json({ error: 'Failed to update site.' }, 500);
+  }
+};
+
+export const DELETE: APIRoute = async ({ params }) => {
+  const env = await getEnv();
+  const slug = params.site ?? '';
+
+  try {
+    await deleteSiteBySlug(env.DATA, slug);
+  } catch (err) {
+    if (err instanceof StoreError) {
+      return json({ error: err.message }, err.message === 'Site not found.' ? 404 : 400);
+    }
+    return json({ error: 'Failed to delete site.' }, 500);
+  }
+
+  // Drop the cached sitemap for the removed site (best-effort).
+  try {
+    await env.DATA?.delete(`sitemap:v2:${slug}`);
+  } catch {
+    /* cache cleanup is best-effort */
+  }
+
+  return json({ ok: true });
+};

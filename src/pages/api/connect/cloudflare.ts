@@ -1,12 +1,14 @@
 // /api/connect/cloudflare — onboarding step 3: validate a Cloudflare project.
 //
 // POST { project: '<pages-or-worker-name>' }
-// Validates against the Cloudflare API (Worker secret CF_API_TOKEN + account
-// CF_ACCOUNT_ID) that the project exists on the account, and returns its
-// id/name + latest deploy status. A missing/insufficient token surfaces the
-// exact error. No faked success.
+// Validates against the Cloudflare API that the project exists on the account,
+// and returns its id/name + latest deploy status. Token resolution order:
+// in-app Cloudflare connection (Settings → Connections) first, then the
+// CF_API_TOKEN Worker-secret fallback. A missing/insufficient token surfaces
+// the exact error. No faked success.
 import type { APIRoute } from 'astro';
-import { getEnv, getCfAccountId } from '../../../lib/env';
+import { getEnv } from '../../../lib/env';
+import { resolveCloudflareAuth } from '../../../lib/connections';
 import { connectCloudflareProject } from '../../../cloudflare/project';
 
 export const prerender = false;
@@ -29,7 +31,8 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'Invalid JSON body.' }, 400);
   }
 
-  const result = await connectCloudflareProject(project, getCfAccountId(env), env.CF_API_TOKEN);
+  const cf = await resolveCloudflareAuth(env);
+  const result = await connectCloudflareProject(project, cf.accountId, cf.token ?? undefined);
   if (result.ok) return json({ ok: true, project: result.project });
   return json(
     { ok: false, needsToken: result.needsToken, error: result.error },

@@ -2,12 +2,15 @@
 /**
  * Per-site Settings section — route /sites/[site]/settings.
  *
- * Shows the site's real repo + Cloudflare connections (from the KV store).
- * True empty state when a connection is missing — no mock values.
+ * - Edit site: rename + change the production URL (PATCH /api/sites/[slug]).
+ * - Connections: the site's real repo + Cloudflare connections (KV store).
+ *   True empty state when a connection is missing — no mock values.
+ * - Danger zone: delete the site from the HQ roster (DELETE /api/sites/[slug]).
+ *   HQ-side removal ONLY — the Git repo and the Cloudflare project are never
+ *   touched. Confirmation requires typing the site name.
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
-import { loadSitesFromKV } from '../../../data/sites';
 import { getSiteBySlug } from '../../../lib/store';
 import { getEnv } from '../../../lib/env';
 
@@ -15,19 +18,47 @@ export const prerender = false;
 
 const { site: slug } = Astro.params;
 const env = await getEnv();
-const roster = await loadSitesFromKV(env.DATA);
-const card = roster.find((s) => s.slug === slug) ?? null;
 const record = await getSiteBySlug(env.DATA, slug ?? '');
 
 const site: SiteSummary = {
-  name: card?.name || slug || 'Site',
-  url: card?.url || '',
+  name: record?.name || slug || 'Site',
+  url: record?.url || '',
   slug,
   allSitesHref: '/',
 };
 ---
 
 <SiteDashboardLayout site={site} title="Settings" activePage="settings">
+  {record ? (
+    <section class="panel">
+      <h2>Edit site</h2>
+      <form id="edit-site-form" data-slug={record.slug}>
+        <label>
+          Name
+          <input id="edit-name" type="text" maxlength="120" value={record.name} required />
+        </label>
+        <label>
+          Production URL
+          <input
+            id="edit-url"
+            type="text"
+            placeholder="https://example.com"
+            value={record.url}
+          />
+        </label>
+        <p class="form-msg" id="edit-msg" role="status" hidden></p>
+        <div class="form-actions">
+          <button type="submit" class="btn primary" id="edit-save">Save changes</button>
+        </div>
+      </form>
+    </section>
+  ) : (
+    <section class="panel">
+      <h2>Settings</h2>
+      <p class="muted">Unknown site.</p>
+    </section>
+  )}
+
   <section class="panel">
     <h2>Connections</h2>
 
@@ -60,7 +91,121 @@ const site: SiteSummary = {
       )}
     </div>
   </section>
+
+  {record && (
+    <section class="panel danger">
+      <h2>Danger zone</h2>
+      <div class="danger-row">
+        <div>
+          <strong>Delete this site</strong>
+          <p class="muted">
+            Removes <strong>{record.name}</strong> from the Website HQ roster only.
+            The Git repository and the Cloudflare project stay untouched.
+          </p>
+        </div>
+        <button type="button" class="btn danger-btn" id="delete-open">Delete site</button>
+      </div>
+
+      <dialog class="dialog" id="delete-dialog">
+        <form class="dialog-form" id="delete-form" method="dialog">
+          <h2>Delete {record.name}?</h2>
+          <p class="muted">
+            This removes the site from the HQ roster (KV record) only — the Git
+            repository and the Cloudflare project are NOT touched. Type the site
+            name <strong>{record.name}</strong> to confirm.
+          </p>
+          <label>
+            Site name
+            <input id="delete-confirm" type="text" autocomplete="off" placeholder={record.name} />
+          </label>
+          <p class="form-msg err" id="delete-msg" role="alert" hidden></p>
+          <div class="form-actions">
+            <button type="button" class="btn" id="delete-cancel">Cancel</button>
+            <button type="submit" class="btn danger-btn" id="delete-go" disabled>Delete site</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+  )}
 </SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: record?.slug ?? '', siteName: record?.name ?? '' }}>
+  (function () {
+    if (!slug) return;
+
+    // --- Edit site (PATCH /api/sites/[slug]) ---
+    const form = document.getElementById('edit-site-form');
+    const msg = document.getElementById('edit-msg');
+    if (form) {
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const name = document.getElementById('edit-name').value.trim();
+        const url = document.getElementById('edit-url').value.trim();
+        msg.hidden = true;
+        msg.classList.remove('err');
+        const btn = document.getElementById('edit-save');
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug), {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: name, url: url }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok) {
+            msg.textContent = 'Saved.';
+            msg.hidden = false;
+            // Reflect the new name/url everywhere (header, sidebar).
+            window.location.reload();
+          } else {
+            msg.textContent = data.error || 'Failed to save.';
+            msg.classList.add('err');
+            msg.hidden = false;
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    // --- Delete site (DELETE /api/sites/[slug]) ---
+    const dialog = document.getElementById('delete-dialog');
+    const openBtn = document.getElementById('delete-open');
+    if (dialog && openBtn) {
+      const confirmInput = document.getElementById('delete-confirm');
+      const goBtn = document.getElementById('delete-go');
+      const delMsg = document.getElementById('delete-msg');
+
+      openBtn.addEventListener('click', function () {
+        confirmInput.value = '';
+        goBtn.disabled = true;
+        delMsg.hidden = true;
+        dialog.showModal();
+        confirmInput.focus();
+      });
+      document.getElementById('delete-cancel').addEventListener('click', function () {
+        dialog.close();
+      });
+      confirmInput.addEventListener('input', function () {
+        goBtn.disabled = confirmInput.value.trim() !== siteName;
+      });
+      document.getElementById('delete-form').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (confirmInput.value.trim() !== siteName) return;
+        goBtn.disabled = true;
+        const res = await fetch('/api/sites/' + encodeURIComponent(slug), { method: 'DELETE' });
+        if (res.ok) {
+          window.location.href = '/';
+        } else {
+          const data = await res.json().catch(function () { return {}; });
+          delMsg.textContent = data.error || 'Failed to delete the site.';
+          delMsg.hidden = false;
+          goBtn.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
 
 <style>
   .panel {
@@ -69,6 +214,7 @@ const site: SiteSummary = {
     border-radius: var(--ax-r-box);
     padding: 20px 22px;
   }
+  .panel + .panel { margin-top: 18px; }
   .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 14px; }
   .conn-block { padding: 14px 0; border-top: 1px solid var(--ax-border); }
   .conn-block:first-of-type { border-top: none; padding-top: 0; }
@@ -78,5 +224,38 @@ const site: SiteSummary = {
   dd { color: var(--ax-text); }
   dd a { color: var(--ax-info); }
   code { font-family: ui-monospace, monospace; font-size: 12.5px; }
-  .muted { color: var(--ax-text-2); font-size: 13.5px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+
+  form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); margin-bottom: 12px; max-width: 460px; }
+  form input {
+    height: 38px; padding: 0 12px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 14px;
+  }
+  .form-actions { display: flex; gap: 10px; margin-top: 4px; }
+  .form-msg { font-size: 13px; color: var(--ax-text-2); margin: 6px 0; }
+  .form-msg.err { color: var(--ax-error); }
+  .btn {
+    height: 38px; padding: 0 16px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  .panel.danger { border-color: color-mix(in srgb, var(--ax-error) 45%, var(--ax-border)); }
+  .danger-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+  .danger-row strong { font-size: 13.5px; }
+  .danger-btn { color: var(--ax-error); border-color: color-mix(in srgb, var(--ax-error) 55%, var(--ax-border)); }
+  .danger-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ax-error) 8%, var(--ax-surface)); }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text);
+    width: min(92vw, 420px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; }
+  .dialog-form .form-actions { justify-content: flex-end; }
 </style>

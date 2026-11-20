@@ -294,3 +294,87 @@ export async function listTags(kv: KVNamespace | undefined): Promise<string[]> {
   for (const s of sites) for (const t of s.tags) set.add(t);
   return [...set].sort((a, b) => a.localeCompare(b));
 }
+
+export interface SiteEditInput {
+  /** New display name (must be non-empty when provided). */
+  name?: string;
+  /** New production URL ("" clears it — honest empty state). */
+  url?: string;
+}
+
+/**
+ * Edit a site's display name / production URL (slug stays stable — it is the
+ * route id). Throws StoreError for unknown slug or an empty name.
+ */
+export async function updateSiteBySlug(
+  kv: KVNamespace | undefined,
+  slug: string,
+  patch: SiteEditInput,
+): Promise<StoredSite> {
+  if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
+  const sites = await listSites(kv);
+  const idx = sites.findIndex((s) => s.slug === slug);
+  if (idx === -1) throw new StoreError('Site not found.');
+
+  if (patch.name !== undefined) {
+    const name = patch.name.trim();
+    if (!name) throw new StoreError('Name is required.');
+    if (name.length > 120) throw new StoreError('Name is too long.');
+    sites[idx].name = name;
+  }
+  if (patch.url !== undefined) {
+    const raw = patch.url.trim();
+    if (raw) {
+      const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      try {
+        // Validate it parses as a URL before storing.
+        new URL(normalized);
+      } catch {
+        throw new StoreError('Production URL is not a valid URL.');
+      }
+      sites[idx].url = normalized;
+    } else {
+      sites[idx].url = '';
+    }
+  }
+
+  await writeAll(kv, sites);
+  return sites[idx];
+}
+
+/**
+ * Remove a site from the HQ roster (KV only — the Git repo and the Cloudflare
+ * project are left untouched). Throws StoreError for an unknown slug.
+ */
+export async function deleteSiteBySlug(
+  kv: KVNamespace | undefined,
+  slug: string,
+): Promise<void> {
+  if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
+  const sites = await listSites(kv);
+  const idx = sites.findIndex((s) => s.slug === slug);
+  if (idx === -1) throw new StoreError('Site not found.');
+  sites.splice(idx, 1);
+  await writeAll(kv, sites);
+}
+
+/**
+ * Update the stored Cloudflare status snapshot for a site (used by the
+ * "Refresh status" action on the Deploys screen). Throws for unknown slug or
+ * when the site has no Cloudflare connection.
+ */
+export async function setCloudflareStatus(
+  kv: KVNamespace | undefined,
+  slug: string,
+  status: string,
+): Promise<StoredSite> {
+  if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
+  const sites = await listSites(kv);
+  const idx = sites.findIndex((s) => s.slug === slug);
+  if (idx === -1) throw new StoreError('Site not found.');
+  const cf = sites[idx].cloudflare;
+  if (!cf) throw new StoreError('Site has no Cloudflare project connected.');
+  cf.status = status;
+  await writeAll(kv, sites);
+  return sites[idx];
+}

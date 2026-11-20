@@ -89,7 +89,7 @@ export async function connectGitHubRepo(
       ok: false,
       needsToken: true,
       error:
-        'No GitHub token configured. Set the GITHUB_TOKEN Worker secret to connect a GitHub repo.',
+        'GitHub is not connected. Add a GitHub token in Settings → Connections (/settings).',
     };
   }
 

@@ -11,9 +11,17 @@ interface Props {
   tags?: string[];
   /** Roster (slug + name) for the sidebar add-tag dialog's site picker. */
   siteOptions?: Array<{ slug: string; name: string }>;
+  /** Which sidebar nav entry is active. */
+  active?: 'sites' | 'settings';
 }
 
-const { title = 'Website HQ', siteCount, tags = [], siteOptions = [] } = Astro.props;
+const {
+  title = 'Website HQ',
+  siteCount,
+  tags = [],
+  siteOptions = [],
+  active = 'sites',
+} = Astro.props;
 ---
 
 <!doctype html>
@@ -33,8 +41,11 @@ const { title = 'Website HQ', siteCount, tags = [], siteOptions = [] } = Astro.p
       <aside class="sidebar">
         <div class="brand">Website HQ</div>
         <nav class="side">
-          <a href="/" class="active" aria-current="page">
+          <a href="/" class:list={[{ active: active === 'sites' }]} aria-current={active === 'sites' ? 'page' : undefined}>
             All sites {siteCount != null && <span class="n">{siteCount}</span>}
+          </a>
+          <a href="/settings" class:list={[{ active: active === 'settings' }]} aria-current={active === 'settings' ? 'page' : undefined}>
+            Settings
           </a>
         </nav>
         <div class="side-label">Tags <button type="button" class="add" id="add-tag-side" title="Add a tag to a site" aria-label="Add a tag to a site">+</button></div>

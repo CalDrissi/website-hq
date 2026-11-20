@@ -1,13 +1,15 @@
 // /api/connect/repo — onboarding step 2: validate a Git repo connection.
 //
 // POST { provider: 'github' | 'gitlab', repo: 'owner/repo' | url }
-// Validates against the real provider API using a Worker-secret token
-// (GITHUB_TOKEN / GITLAB_TOKEN). Self-hosted GitLab is supported via the
-// GITLAB_URL Worker secret (API base becomes `${GITLAB_URL}/api/v4`; default
-// gitlab.com). Returns the real repo metadata on success, or a clear "connect a
-// token first" state (409) when the provider has no token. No faked success.
+// Validates against the real provider API. Token resolution order: in-app
+// connection (Settings → Connections, stored encrypted in KV) first, then the
+// Worker-secret env fallback (GITHUB_TOKEN / GITLAB_TOKEN). Self-hosted GitLab
+// uses the connection's base URL (or the GITLAB_URL secret fallback). Returns
+// the real repo metadata on success, or a clear "connect a token in /settings"
+// state (409) when the provider has no token. No faked success.
 import type { APIRoute } from 'astro';
 import { getEnv } from '../../../lib/env';
+import { resolveGitHubAuth, resolveGitLabAuth } from '../../../lib/connections';
 import { connectGitHubRepo } from '../../../github/repo';
 import { connectGitLabRepo } from '../../../gitlab/repo';
 
@@ -34,7 +36,8 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   if (provider === 'github') {
-    const result = await connectGitHubRepo(repo, env.GITHUB_TOKEN);
+    const auth = await resolveGitHubAuth(env);
+    const result = await connectGitHubRepo(repo, auth.token ?? undefined);
     if (result.ok) return json({ ok: true, repo: result.repo });
     return json(
       { ok: false, needsToken: result.needsToken, error: result.error },
@@ -43,7 +46,8 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   if (provider === 'gitlab') {
-    const result = await connectGitLabRepo(repo, env.GITLAB_TOKEN, env.GITLAB_URL);
+    const auth = await resolveGitLabAuth(env);
+    const result = await connectGitLabRepo(repo, auth.token ?? undefined, auth.baseUrl ?? undefined);
     if (result.ok) return json({ ok: true, repo: result.repo });
     return json(
       { ok: false, needsToken: result.needsToken, error: result.error },

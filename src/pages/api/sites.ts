@@ -8,7 +8,12 @@
 // then persists via createConnectedSite. No name+url-only sites.
 import type { APIRoute } from 'astro';
 import { listSites, createConnectedSite, StoreError } from '../../lib/store';
-import { getEnv, getCfAccountId } from '../../lib/env';
+import { getEnv } from '../../lib/env';
+import {
+  resolveGitHubAuth,
+  resolveGitLabAuth,
+  resolveCloudflareAuth,
+} from '../../lib/connections';
 import { connectGitHubRepo } from '../../github/repo';
 import { connectGitLabRepo } from '../../gitlab/repo';
 import { connectCloudflareProject } from '../../cloudflare/project';
@@ -83,10 +88,16 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   // --- RE-VALIDATE the repo connection server-side ---
-  const repoResult =
-    provider === 'github'
-      ? await connectGitHubRepo(repoInput, env.GITHUB_TOKEN)
-      : await connectGitLabRepo(repoInput, env.GITLAB_TOKEN, env.GITLAB_URL);
+  // Token resolution: in-app connection (Settings → Connections) first,
+  // Worker-secret env fallback second.
+  let repoResult;
+  if (provider === 'github') {
+    const auth = await resolveGitHubAuth(env);
+    repoResult = await connectGitHubRepo(repoInput, auth.token ?? undefined);
+  } else {
+    const auth = await resolveGitLabAuth(env);
+    repoResult = await connectGitLabRepo(repoInput, auth.token ?? undefined, auth.baseUrl ?? undefined);
+  }
   if (!repoResult.ok) {
     return json(
       { error: `Repo connection invalid: ${repoResult.error}`, needsToken: repoResult.needsToken },
@@ -95,10 +106,11 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   // --- RE-VALIDATE the Cloudflare project connection server-side ---
+  const cfAuth = await resolveCloudflareAuth(env);
   const cfResult = await connectCloudflareProject(
     cfProject,
-    getCfAccountId(env),
-    env.CF_API_TOKEN,
+    cfAuth.accountId,
+    cfAuth.token ?? undefined,
   );
   if (!cfResult.ok) {
     return json(
