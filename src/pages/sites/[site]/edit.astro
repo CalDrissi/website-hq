@@ -1,0 +1,240 @@
+---
+/**
+ * Page source editor — route /sites/[site]/edit?path=<repo-relative file>.
+ *
+ * The core product promise: content edits ARE git commits. The page's real
+ * source file is fetched from the provider (GitLab/GitHub) server-side and
+ * shown in a plain mono editor (frontmatter preserved as-is). Save commits via
+ * PUT /api/sites/[site]/content with the file's last known ref — a stale ref
+ * surfaces an honest 409 "file changed upstream", never a blind overwrite.
+ *
+ * Honesty rules: provider/token errors render as a VISIBLE error panel; the
+ * Save button only renders when the file actually loaded. No mock data.
+ * Auth: gated by src/middleware.ts.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { getRepoFile, isSafeRepoPath } from '../../../lib/content-files';
+import { repoFileUrl } from '../../../lib/repo-urls';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const path = Astro.url.searchParams.get('path') ?? '';
+
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+const site: SiteSummary = {
+  name: record?.name || slug || 'Site',
+  url: record?.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+let loadError: string | null = null;
+let file: { content: string; baseRef: string; branch: string } | null = null;
+
+if (!record) {
+  loadError = `Unknown site "${slug}".`;
+} else if (!record.repo) {
+  loadError = 'No Git repo connected to this site — connect one to edit its content.';
+} else if (!isSafeRepoPath(path)) {
+  loadError = 'Invalid or missing ?path — open the editor from the Pages screen or the sitemap panel.';
+} else {
+  const result = await getRepoFile(env, record, path);
+  if (result.ok) {
+    file = { content: result.file.content, baseRef: result.file.baseRef, branch: result.file.branch };
+  } else {
+    loadError = result.error;
+  }
+}
+
+const repo = record?.repo ?? null;
+const fileUrl = repo && path ? repoFileUrl(repo, path) : null;
+const providerLabel = repo?.provider === 'github' ? 'GitHub' : 'GitLab';
+const editorConfig = file && slug ? { slug, path, baseRef: file.baseRef } : null;
+---
+
+<SiteDashboardLayout site={site} title="Edit page" activePage="pages">
+  <section class="panel">
+    <div class="head">
+      <div>
+        <h2>Edit page source</h2>
+        {repo && path && (
+          <p class="muted meta">
+            <code>{path}</code> on <strong>{repo.fullName}</strong> (branch {repo.branch}) —
+            saving creates a new commit.
+            {fileUrl && (
+              <>
+                {' '}
+                <a href={fileUrl} target="_blank" rel="noopener noreferrer">Open in {providerLabel} ↗</a>
+              </>
+            )}
+          </p>
+        )}
+      </div>
+      <a class="btn back-link" href={`/sites/${slug}/pages`}>← Back to pages</a>
+    </div>
+
+    {loadError ? (
+      <p class="error" data-editor-error>{loadError}</p>
+    ) : (
+      <form id="hq-editor" data-config={JSON.stringify(editorConfig)}>
+        <textarea
+          id="hq-editor-text"
+          name="content"
+          spellcheck="false"
+          autocomplete="off"
+          rows="28"
+        >{file!.content}</textarea>
+        <div class="actions">
+          <button type="submit" class="btn primary" id="hq-editor-save">
+            Save — commit to {repo!.branch}
+          </button>
+          <span class="status" id="hq-editor-status" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+    )}
+  </section>
+</SiteDashboardLayout>
+
+<script>
+  // Save = one PUT to the content API = one git commit on the site's branch.
+  const form = document.getElementById('hq-editor') as HTMLFormElement | null;
+  if (form) {
+    const cfg = JSON.parse(form.dataset.config || 'null') as {
+      slug: string;
+      path: string;
+      baseRef: string;
+    } | null;
+    const textarea = document.getElementById('hq-editor-text') as HTMLTextAreaElement;
+    const saveBtn = document.getElementById('hq-editor-save') as HTMLButtonElement;
+    const status = document.getElementById('hq-editor-status') as HTMLElement;
+    let baseRef = cfg?.baseRef ?? '';
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!cfg || !baseRef) return;
+      saveBtn.disabled = true;
+      status.className = 'status';
+      status.textContent = 'Committing…';
+      try {
+        const res = await fetch(`/api/sites/${encodeURIComponent(cfg.slug)}/content`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: cfg.path, content: textarea.value, baseRef }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          conflict?: boolean;
+          commit?: { id: string | null; shortId: string | null; url: string | null };
+          newBaseRef?: string | null;
+        };
+        if (!res.ok) {
+          status.className = 'status status-error';
+          status.textContent = body.error || `Commit failed (${res.status}).`;
+          if (body.conflict) {
+            status.textContent += ' ';
+            const reload = document.createElement('a');
+            reload.href = location.href;
+            reload.textContent = 'Reload the file';
+            status.appendChild(reload);
+          }
+          return;
+        }
+        status.className = 'status status-ok';
+        status.textContent = 'Committed ';
+        if (body.commit?.shortId) {
+          if (body.commit.url) {
+            const a = document.createElement('a');
+            a.href = body.commit.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = `${body.commit.shortId} ↗`;
+            status.appendChild(a);
+          } else {
+            status.textContent += body.commit.shortId;
+          }
+        } else {
+          status.textContent += '(commit id unavailable — check the repo).';
+        }
+        if (body.newBaseRef) {
+          baseRef = body.newBaseRef; // keep editing safely on top of the new commit
+        } else {
+          baseRef = '';
+          status.append(' — reload before saving again.');
+        }
+      } catch (err) {
+        status.className = 'status status-error';
+        status.textContent = `Network error: ${(err as Error).message}`;
+      } finally {
+        saveBtn.disabled = !baseRef ? true : false;
+      }
+    });
+  }
+</script>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 20px 22px;
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 14px;
+  }
+  .panel h2 { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .meta code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+  }
+  .meta a { color: var(--ax-accent, #4f6df5); }
+  .back-link { white-space: nowrap; text-decoration: none; }
+  .error {
+    color: #b3261e;
+    background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  textarea {
+    width: 100%;
+    min-height: 480px;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    color: var(--ax-text);
+    background: var(--ax-bg);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    padding: 14px 16px;
+    tab-size: 2;
+  }
+  textarea:focus { outline: 2px solid var(--ax-accent, #4f6df5); outline-offset: 1px; }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: 12px;
+  }
+  .status { font-size: 13px; color: var(--ax-text-2); }
+  .status.status-ok { color: #1a7f37; }
+  .status.status-error { color: #b3261e; }
+</style>
+
+<style is:global>
+  #hq-editor-status a { color: inherit; font-weight: 600; }
+</style>

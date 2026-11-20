@@ -19,6 +19,7 @@ import { PageNode } from './PageNode';
 import { PageInfoPanel } from './PageInfoPanel';
 import { loadSitemap } from './stub-data';
 import type { LayoutDirection, Sitemap, SitemapPage } from './types';
+import type { RepoRef } from '../lib/repo-urls';
 
 export interface SitemapDiagramProps {
   /** Pre-loaded sitemap. Provide this OR `src`. */
@@ -29,6 +30,10 @@ export interface SitemapDiagramProps {
   direction?: LayoutDirection;
   /** Called when a page node is selected (in addition to opening the panel). */
   onSelectPage?: (page: SitemapPage | null) => void;
+  /** Site slug — lets the info panel offer the real "Edit page" action. */
+  siteSlug?: string;
+  /** Connected repo — lets the info panel link to the source file on the provider. */
+  repo?: RepoRef | null;
 }
 
 const nodeTypes = { page: PageNode };
@@ -38,6 +43,8 @@ function SitemapDiagramInner({
   src,
   direction = 'TB',
   onSelectPage,
+  siteSlug,
+  repo,
 }: SitemapDiagramProps) {
   const [loaded, setLoaded] = useState<Sitemap | null>(sitemap ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +167,12 @@ function SitemapDiagramInner({
           maskColor="rgba(0,0,0,0.04)"
         />
       </ReactFlow>
-      <PageInfoPanel page={selectedPage} onClose={closePanel} />
+      <PageInfoPanel
+        page={selectedPage}
+        onClose={closePanel}
+        siteSlug={siteSlug}
+        repo={repo}
+      />
     </div>
   );
 }

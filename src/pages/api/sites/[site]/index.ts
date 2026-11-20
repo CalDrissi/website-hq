@@ -12,6 +12,7 @@ import {
   deleteSiteBySlug,
   StoreError,
 } from '../../../../lib/store';
+import { sitemapCacheKey } from '../../../../lib/sitemap-data';
 
 export const prerender = false;
 
@@ -79,7 +80,7 @@ export const DELETE: APIRoute = async ({ params }) => {
 
   // Drop the cached sitemap for the removed site (best-effort).
   try {
-    await env.DATA?.delete(`sitemap:v2:${slug}`);
+    await env.DATA?.delete(sitemapCacheKey(slug));
   } catch {
     /* cache cleanup is best-effort */
   }

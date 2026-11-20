@@ -4,14 +4,17 @@
 // is fed real data from `sitemap-engine` via the `src` JSON endpoint; when no
 // data exists for the site it renders its own TRUE empty state (empty canvas).
 import { SitemapDiagram } from '../../sitemap';
+import type { RepoRef } from '../../lib/repo-urls';
 
 interface Props {
   /** Site slug handed to the island. */
   site?: string;
   /** JSON endpoint returning this site's sitemap tree (sitemap-engine output). */
   src?: string;
+  /** Connected repo — enables the info panel's source link + Edit action. */
+  repo?: RepoRef | null;
 }
-const { site, src } = Astro.props;
+const { site, src, repo = null } = Astro.props;
 // Default per-site sitemap data endpoint; returns an empty sitemap until a site
 // is wired to its real source, so the diagram degrades to an empty canvas.
 const sitemapSrc = src ?? (site ? `/api/sites/${site}/sitemap.json` : undefined);
@@ -24,7 +27,7 @@ const sitemapSrc = src ?? (site ? `/api/sites/${site}/sitemap.json` : undefined)
   </h2>
 
   <div class="sitemap-island">
-    <SitemapDiagram client:visible src={sitemapSrc} />
+    <SitemapDiagram client:visible src={sitemapSrc} siteSlug={site} repo={repo} />
   </div>
 </section>
 

@@ -359,6 +359,29 @@ export async function deleteSiteBySlug(
 }
 
 /**
+ * Update the stored "last commit" snapshot on a site's repo connection —
+ * called after the HQ editor lands a content commit so the dashboard shows the
+ * fresh short SHA. Throws for unknown slug / no repo connected.
+ */
+export async function setRepoLastCommit(
+  kv: KVNamespace | undefined,
+  slug: string,
+  shortSha: string,
+): Promise<StoredSite> {
+  if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
+  const clean = (shortSha ?? '').trim();
+  if (!clean) throw new StoreError('Commit SHA is required.');
+  const sites = await listSites(kv);
+  const idx = sites.findIndex((s) => s.slug === slug);
+  if (idx === -1) throw new StoreError('Site not found.');
+  const repo = sites[idx].repo;
+  if (!repo) throw new StoreError('Site has no Git repo connected.');
+  repo.lastCommit = clean;
+  await writeAll(kv, sites);
+  return sites[idx];
+}
+
+/**
  * Update the stored Cloudflare status snapshot for a site (used by the
  * "Refresh status" action on the Deploys screen). Throws for unknown slug or
  * when the site has no Cloudflare connection.

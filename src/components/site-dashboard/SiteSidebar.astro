@@ -1,7 +1,12 @@
 ---
 // Per-site dashboard left nav. Owned by site-dashboard-ui.
 // Matches the sidebar in nimbalyst-local/mockups/site-dashboard.mockup.html (Astryx Neutral).
+// The header is a real site SWITCHER: a native-details dropdown listing every
+// roster site (KV store); picking one navigates to the SAME sub-page on that
+// site. With a single site it still renders (current site + "All sites").
 import { buildNav, defaultNav, type NavGroup, type NavKey } from './nav';
+import { listSites, type StoredSite } from '../../lib/store';
+import { getEnv } from '../../lib/env';
 
 export interface SiteSummary {
   name: string;
@@ -26,6 +31,26 @@ const { site, activePage = 'dashboard', nav } = Astro.props;
 // Prefer an explicit nav; otherwise build a real scoped nav from the slug.
 const resolvedNav: NavGroup[] = nav ?? (site.slug ? buildNav(site.slug) : defaultNav);
 const allSitesHref = site.allSitesHref ?? '/';
+
+// Real roster for the site switcher (KV store — [] is the true empty state).
+let roster: StoredSite[] = [];
+try {
+  const env = await getEnv();
+  roster = await listSites(env.DATA);
+} catch {
+  roster = [];
+}
+
+// Keep the user on the SAME sub-page when switching sites.
+const SUBPATH: Record<NavKey, string> = {
+  dashboard: '',
+  pages: '/pages',
+  posts: '/posts',
+  deploys: '/deploys',
+  settings: '/settings',
+};
+const subPath = SUBPATH[activePage] ?? '';
+const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
 ---
 
 <aside class="sidebar">
@@ -37,7 +62,35 @@ const allSitesHref = site.allSitesHref ?? '/';
       {site.issue && <span class="issue">{site.issue}</span>}
     </div>
     <div class="info">
-      <div class="name">{site.name}</div>
+      <details class="switcher" data-site-switcher>
+        <summary aria-label={`Current site: ${site.name}. Switch site`}>
+          <span class="name">{site.name}</span>
+          <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" />
+          </svg>
+        </summary>
+        <ul class="switcher-menu" role="list">
+          {roster.map((s) => (
+            <li>
+              <a
+                href={switchHref(s.slug)}
+                aria-current={s.slug === site.slug ? 'page' : undefined}
+                class={s.slug === site.slug ? 'current' : undefined}
+              >
+                {s.name}
+              </a>
+            </li>
+          ))}
+          {roster.length === 0 && site.slug && (
+            <li>
+              <a href={switchHref(site.slug)} aria-current="page" class="current">{site.name}</a>
+            </li>
+          )}
+          <li class="switcher-all">
+            <a href={allSitesHref}>All sites →</a>
+          </li>
+        </ul>
+      </details>
       {site.url && (
         <a class="url" href={site.url} target="_blank" rel="noreferrer">
           {site.url.replace(/^https?:\/\//, '')} ↗
@@ -106,14 +159,80 @@ const allSitesHref = site.allSitesHref ?? '/';
     box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
   }
   .info { padding: 9px 11px; }
-  .name {
-    font-weight: 600;
+  .url { color: var(--ax-info); font-size: 12px; }
+
+  /* --- Site switcher (native details/summary = keyboard accessible) --- */
+  .switcher { position: relative; }
+  .switcher summary {
+    list-style: none;
     display: flex;
     align-items: center;
-    gap: 7px;
     justify-content: space-between;
+    gap: 7px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: var(--ax-r-el);
+    padding: 2px 4px;
+    margin: -2px -4px 0;
   }
-  .url { color: var(--ax-info); font-size: 12px; }
+  .switcher summary::-webkit-details-marker { display: none; }
+  .switcher summary:hover { background: var(--ax-hover); }
+  .switcher summary:focus-visible {
+    outline: 2px solid var(--ax-accent, #4f6df5);
+    outline-offset: 1px;
+  }
+  .switcher .name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .switcher .chev {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    color: var(--ax-text-3);
+    transition: transform 0.12s;
+  }
+  .switcher[open] .chev { transform: rotate(180deg); }
+  .switcher-menu {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 6px);
+    left: -4px;
+    right: -4px;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    max-height: 280px;
+    overflow: auto;
+  }
+  .switcher-menu a {
+    display: block;
+    padding: 6px 9px;
+    border-radius: var(--ax-r-inner, 6px);
+    font-size: 13px;
+    color: var(--ax-text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .switcher-menu a:hover { background: var(--ax-hover); color: var(--ax-text); }
+  .switcher-menu a.current {
+    font-weight: 600;
+    color: var(--ax-text);
+    background: var(--ax-hover);
+  }
+  .switcher-all {
+    border-top: 1px solid var(--ax-border);
+    margin-top: 4px;
+    padding-top: 4px;
+  }
+  .switcher-all a { color: var(--ax-info); }
 
   .nav a {
     display: flex;
@@ -152,3 +271,19 @@ const allSitesHref = site.allSitesHref ?? '/';
     padding: 16px 10px 6px;
   }
 </style>
+
+<script>
+  // Close the site-switcher dropdown on outside click / Escape.
+  const switcher = document.querySelector<HTMLDetailsElement>('[data-site-switcher]');
+  if (switcher) {
+    document.addEventListener('click', (ev) => {
+      if (switcher.open && !switcher.contains(ev.target as Node)) switcher.open = false;
+    });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && switcher.open) {
+        switcher.open = false;
+        switcher.querySelector('summary')?.focus();
+      }
+    });
+  }
+</script>

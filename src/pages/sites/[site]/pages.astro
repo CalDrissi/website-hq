@@ -15,6 +15,7 @@ import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
 import { getEnv } from '../../../lib/env';
 import { getSitemapForSite, isPostPage, repoFileUrl } from '../../../lib/sitemap-data';
+import { editPageHref } from '../../../lib/repo-urls';
 import type { SitemapPage } from '../../../sitemap/types';
 
 export const prerender = false;
@@ -77,6 +78,7 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
               <th>Path</th>
               <th>Status</th>
               <th>Source file</th>
+              <th><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
@@ -90,6 +92,13 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
                     <a class="file" href={fileLink(p)} target="_blank" rel="noopener noreferrer">
                       {p.sourceFile}
                     </a>
+                  ) : (
+                    <span class="muted">—</span>
+                  )}
+                </td>
+                <td>
+                  {editPageHref(slug, p.sourceFile) ? (
+                    <a class="edit" href={editPageHref(slug, p.sourceFile)}>Edit</a>
                   ) : (
                     <span class="muted">—</span>
                   )}
@@ -169,4 +178,22 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     word-break: break-all;
   }
   a.file:hover { text-decoration: underline; }
+  a.edit {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ax-accent, #4f6df5);
+    text-decoration: none;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el, 6px);
+    padding: 3px 10px;
+    white-space: nowrap;
+  }
+  a.edit:hover { background: var(--ax-hover, #f5f5f5); }
+  .sr-only {
+    position: absolute;
+    width: 1px; height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
 </style>

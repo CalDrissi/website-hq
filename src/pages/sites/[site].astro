@@ -33,6 +33,12 @@ const site: SiteSummary = {
 };
 
 const hasData = record !== null;
+
+// Minimal repo ref serialized into the sitemap island — powers the info
+// panel's "Open in GitLab ↗" link and "Edit page" action.
+const repoRef = record?.repo
+  ? { provider: record.repo.provider, url: record.repo.url, branch: record.repo.branch }
+  : null;
 ---
 
 <SiteDashboardLayout site={site} title="Dashboard" activePage="dashboard">
@@ -95,7 +101,7 @@ const hasData = record !== null;
   )}
 
   <!-- Interactive sitemap diagram island -->
-  <SitemapDiagramSlot site={slug} />
+  <SitemapDiagramSlot site={slug} repo={repoRef} />
 </SiteDashboardLayout>
 
 <style>

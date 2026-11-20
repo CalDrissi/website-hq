@@ -27,7 +27,10 @@ import type { Sitemap, SitemapPage } from '../sitemap/types';
 export const SITEMAP_CACHE_TTL_SECONDS = 300; // ~5 min
 
 // v2: cache entries now carry sourceFile/kind/collection per page.
-const cacheKeyFor = (slug: string) => `sitemap:v2:${slug}`;
+/** KV key of a site's cached sitemap — exported so writers (content commits,
+ * site deletion) can bust the cache without duplicating the format. */
+export const sitemapCacheKey = (slug: string) => `sitemap:v2:${slug}`;
+const cacheKeyFor = sitemapCacheKey;
 
 export type SitemapResult =
   | { ok: true; sitemap: Sitemap; site: StoredSite; cache: 'hit' | 'miss' }
@@ -218,24 +221,9 @@ export async function getSitemapForSite(env: RuntimeEnv, slug: string): Promise<
   return { ok: true, sitemap, site, cache: 'miss' };
 }
 
-/**
- * Web URL of a repo file on the provider (GitLab `/-/blob/`, GitHub `/blob/`).
- * Returns null for synthetic nodes with no source file.
- */
-export function repoFileUrl(
-  repo: { provider: 'github' | 'gitlab'; url: string; branch: string },
-  sourceFile: string | null | undefined,
-): string | null {
-  if (!sourceFile) return null;
-  const base = repo.url.replace(/\/+$/, '');
-  const path = sourceFile
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-  return repo.provider === 'gitlab'
-    ? `${base}/-/blob/${encodeURIComponent(repo.branch)}/${path}`
-    : `${base}/blob/${encodeURIComponent(repo.branch)}/${path}`;
-}
+// Web URL helpers moved to the pure module src/lib/repo-urls.ts (shared with
+// client islands). Re-exported here for existing imports.
+export { repoFileUrl, repoCommitUrl } from './repo-urls';
 
 /** Collection names we treat as blog posts on the Posts screen. */
 const POST_COLLECTIONS = /^(blog|posts?|articles?|news)$/i;
