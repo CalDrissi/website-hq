@@ -2,21 +2,29 @@
 /**
  * Per-site Blog posts section — route /sites/[site]/posts.
  *
- * Real route (sidebar links here) with a TRUE EMPTY STATE. Posts come from the
- * connected repo's content collection once the pipeline is wired — never mock
- * posts.
+ * Renders the REAL blog/content entries read from the connected repo's tree
+ * (shared helper src/lib/sitemap-data.ts — same KV-cached GitLab/GitHub data
+ * the sitemap diagram uses). "Posts" = content-collection entries in a
+ * blog-like collection (src/content/blog, content/blog, posts/, news/, …) as
+ * identified by the route mapping. Each row links to the source file on the
+ * provider (GitLab `/-/blob/`, GitHub `/blob/`).
+ *
+ * Honesty rules: provider errors render as a VISIBLE error panel; the empty
+ * state only shows when the repo genuinely has no blog posts — and says so.
+ * No mock data. Auth: gated by src/middleware.ts.
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
-import { loadSitesFromKV } from '../../../data/sites';
 import { getEnv } from '../../../lib/env';
+import { getSitemapForSite, isPostPage, repoFileUrl } from '../../../lib/sitemap-data';
+import type { SitemapPage } from '../../../sitemap/types';
 
 export const prerender = false;
 
 const { site: slug } = Astro.params;
 const env = await getEnv();
-const roster = await loadSitesFromKV(env.DATA);
-const record = roster.find((s) => s.slug === slug) ?? null;
+const result = await getSitemapForSite(env, slug ?? '');
+const record = result.site ?? null;
 
 const site: SiteSummary = {
   name: record?.name || slug || 'Site',
@@ -24,21 +32,73 @@ const site: SiteSummary = {
   slug,
   allSitesHref: '/',
 };
+
+const posts: SitemapPage[] = result.ok ? result.sitemap.pages.filter(isPostPage) : [];
+
+const repo = record?.repo ?? null;
+const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : null);
 ---
 
 <SiteDashboardLayout site={site} title="Blog posts" activePage="posts">
   <section class="panel">
     <h2>Blog posts</h2>
-    {record?.repo ? (
-      <p class="muted">
-        No posts indexed yet. Blog posts are read from the connected repo
-        <strong>{record.repo.fullName}</strong> ({record.repo.branch}).
-      </p>
-    ) : (
+
+    {!record ? (
+      <p class="error">Unknown site "{slug}".</p>
+    ) : !record.repo ? (
       <p class="muted">
         No repo connected. Connect this site to a Git repo to manage its blog
         posts.
       </p>
+    ) : !result.ok ? (
+      <p class="error">
+        Couldn't read posts from <strong>{record.repo.fullName}</strong> ({record.repo.branch}):
+        {' '}{result.error}
+      </p>
+    ) : posts.length === 0 ? (
+      <p class="muted">
+        This repo has no blog posts — <strong>{record.repo.fullName}</strong>
+        {' '}({record.repo.branch}) has no entries under a blog-like content
+        collection (<code>src/content/blog</code>, <code>content/blog</code>,
+        {' '}<code>posts/</code>, …).
+      </p>
+    ) : (
+      <>
+        <p class="muted src-note">
+          {posts.length} post{posts.length === 1 ? '' : 's'} read from
+          {' '}<strong>{record.repo.fullName}</strong> ({record.repo.branch}).
+        </p>
+        <table class="rows">
+          <thead>
+            <tr>
+              <th>Title</th>
+              <th>Path</th>
+              <th>Collection</th>
+              <th>Status</th>
+              <th>Source file</th>
+            </tr>
+          </thead>
+          <tbody>
+            {posts.map((p) => (
+              <tr>
+                <td class="title">{p.title}</td>
+                <td><code class="path">{p.path}</code></td>
+                <td>{p.collection ?? '—'}</td>
+                <td><span class={`status status-${p.status}`}>{p.status}</span></td>
+                <td>
+                  {fileLink(p) ? (
+                    <a class="file" href={fileLink(p)} target="_blank" rel="noopener noreferrer">
+                      {p.sourceFile}
+                    </a>
+                  ) : (
+                    <span class="muted">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </>
     )}
   </section>
 </SiteDashboardLayout>
@@ -53,4 +113,60 @@ const site: SiteSummary = {
   .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
   .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
   .muted strong { color: var(--ax-text); }
+  .error {
+    color: #b3261e;
+    background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .error strong { font-weight: 700; }
+  .src-note { margin-bottom: 12px; }
+  .rows { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .rows th {
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ax-text-2);
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--ax-border);
+  }
+  .rows td {
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--ax-border);
+    vertical-align: top;
+  }
+  .rows tr:last-child td { border-bottom: none; }
+  .title { font-weight: 600; }
+  code.path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    color: var(--ax-text-2);
+  }
+  .status {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--ax-border);
+    color: var(--ax-text-2);
+  }
+  .status-published {
+    color: #1a7f37;
+    border-color: rgba(26, 127, 55, 0.35);
+    background: rgba(26, 127, 55, 0.08);
+  }
+  a.file {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    color: var(--ax-accent, #4f6df5);
+    text-decoration: none;
+    word-break: break-all;
+  }
+  a.file:hover { text-decoration: underline; }
 </style>

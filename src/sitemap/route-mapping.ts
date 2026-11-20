@@ -172,7 +172,7 @@ export function buildSitemapFromFileList(
   if (!sawPagesDir) return null;
 
   // --- Content collections from src/content/<name>/** ---
-  const collections = new Map<string, string[]>(); // name -> entry slugs
+  const collections = new Map<string, Array<{ slug: string; file: string }>>(); // name -> entries
   for (const raw of files) {
     const file = raw.replace(/\\/g, '/').replace(/^\/+/, '');
     if (!file.startsWith(contentDir)) continue;
@@ -184,7 +184,7 @@ export function buildSitemapFromFileList(
     const name = rel.slice(0, slash);
     const slug = stripExt(rel.slice(slash + 1));
     const list = collections.get(name) ?? [];
-    list.push(slug);
+    list.push({ slug, file });
     collections.set(name, list);
   }
 
@@ -194,38 +194,69 @@ export function buildSitemapFromFileList(
 
   // Concrete page paths: static routes + collection entries expanded against
   // the dynamic route that renders them.
-  const concrete = new Map<string, string>(); // path -> title
+  interface NodeMeta {
+    title: string;
+    sourceFile: string | null;
+    kind: 'page' | 'entry' | 'group';
+    collection?: string;
+  }
+  const concrete = new Map<string, NodeMeta>(); // path -> meta
   for (const r of staticRoutes) {
-    concrete.set(r, titleForPath(r, opts.siteName));
+    concrete.set(r, {
+      title: titleForPath(r, opts.siteName),
+      sourceFile: routePaths.get(r) ?? null,
+      kind: 'page',
+    });
   }
 
   const consumedDynamic = new Set<string>();
-  for (const [name, slugs] of collections) {
+  for (const [name, entries] of collections) {
     const route = dynamicRoutes.find((r) => routeRendersCollection(r, name));
     if (!route) continue; // entries unreachable without a rendering route — omit
     consumedDynamic.add(route);
     const base = normalizePath('/' + staticPrefix(route).join('/'));
-    for (const slug of slugs.sort()) {
+    for (const { slug, file } of [...entries].sort((a, b) => a.slug.localeCompare(b.slug))) {
       const p = joinPath(base, slug);
-      if (!concrete.has(p)) concrete.set(p, humanize(slug.split('/').pop() ?? slug));
+      if (!concrete.has(p)) {
+        concrete.set(p, {
+          title: humanize(slug.split('/').pop() ?? slug),
+          sourceFile: file,
+          kind: 'entry',
+          collection: name,
+        });
+      }
     }
   }
 
   // Unconsumed dynamic routes stay visible as parameterized placeholders.
   for (const r of dynamicRoutes) {
     if (consumedDynamic.has(r)) continue;
-    if (!concrete.has(r)) concrete.set(r, titleForPath(r, opts.siteName));
+    if (!concrete.has(r)) {
+      concrete.set(r, {
+        title: titleForPath(r, opts.siteName),
+        sourceFile: routePaths.get(r) ?? null,
+        kind: 'page',
+      });
+    }
   }
 
   // Ensure every ancestor exists (synthetic group nodes) + a root.
-  const paths = new Map<string, string>(concrete);
-  if (!paths.has('/')) paths.set('/', opts.siteName || 'Home');
+  const paths = new Map<string, NodeMeta>(concrete);
+  if (!paths.has('/')) {
+    paths.set('/', { title: opts.siteName || 'Home', sourceFile: null, kind: 'group' });
+  }
   for (const p of [...concrete.keys()]) {
     let segs = segmentsOf(p);
     while (segs.length > 1) {
       segs = segs.slice(0, -1);
       const parent = '/' + segs.join('/');
-      if (!paths.has(parent)) paths.set(parent, humanize(segs[segs.length - 1]));
+      if (!paths.has(parent)) {
+        paths.set(parent, {
+          title: humanize(segs[segs.length - 1]),
+          sourceFile: null,
+          kind: 'group',
+        });
+      }
     }
   }
 
@@ -237,13 +268,17 @@ export function buildSitemapFromFileList(
   const pages: SitemapPage[] = ordered.map((p) => {
     const segs = segmentsOf(p);
     const parentPath = segs.length === 0 ? null : segs.length === 1 ? '/' : '/' + segs.slice(0, -1).join('/');
+    const meta = paths.get(p);
     return {
       id: pathToId(p),
-      title: p === '/' ? (opts.siteName || 'Home') : paths.get(p) ?? titleForPath(p, opts.siteName),
+      title: p === '/' ? (opts.siteName || 'Home') : meta?.title ?? titleForPath(p, opts.siteName),
       path: p,
       status: 'published',
       languages: [],
       parentId: parentPath ? pathToId(parentPath) : null,
+      sourceFile: meta?.sourceFile ?? null,
+      kind: meta?.kind ?? 'group',
+      ...(meta?.collection ? { collection: meta.collection } : {}),
     };
   });
 

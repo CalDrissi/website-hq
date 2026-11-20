@@ -25,6 +25,17 @@ export interface SitemapPage {
   /** id of the parent page; null/absent = a root (e.g. home). */
   parentId?: string | null;
 
+  /**
+   * Repo-relative path of the file this page/entry came from (e.g.
+   * "src/pages/pricing.astro" or "content/blog/post.md"). null/absent for
+   * synthetic group nodes that only exist to connect the tree.
+   */
+  sourceFile?: string | null;
+  /** What produced this node: a page file, a content-collection entry, or a synthetic group. */
+  kind?: 'page' | 'entry' | 'group';
+  /** For kind "entry": the content collection it belongs to (e.g. "blog"). */
+  collection?: string;
+
   // Optional metadata surfaced in the page-info panel.
   lastEditedBy?: string;
   /** ISO 8601 timestamp. */
