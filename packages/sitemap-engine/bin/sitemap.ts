@@ -2,7 +2,7 @@
 /**
  * CLI: emit a site's normalized sitemap tree as JSON.
  *
- *   sitemap-engine <siteRoot> [--name "5K IPTV"] [--base-url https://...]
+ *   sitemap-engine <siteRoot> [--name "Site 1"] [--base-url https://...]
  *                             [--no-drafts] [--stamp] [--pretty]
  *
  * Prints the JSON to stdout so it can be piped to a file the sitemap-diagram

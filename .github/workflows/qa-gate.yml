@@ -1,11 +1,12 @@
 name: qa-gate
 
-# QA gate (owner: qa-verify agent). Runs on every PR branch: production build + lint.
-# Until app-infra lands a root package.json the gate soft-skips green; once the app
-# exists it fails the PR on any build or lint error. The self-test job always runs and
-# proves the gate logic itself still gates (pass fixture green, fail fixture red).
+# QA gate (owner: qa-verify agent). Runs on every PR branch AND every push to
+# main: production build + lint. The self-test job always runs and proves the
+# gate logic itself still gates (pass fixture green, fail fixture red).
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -32,7 +33,7 @@ jobs:
       # dependency path (and the gate must stay green before app-infra lands a lockfile).
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: ${{ hashFiles('pnpm-lock.yaml', 'package-lock.json') != '' && steps.pm.outputs.pm || '' }}
           cache-dependency-path: ${{ steps.pm.outputs.pm == 'pnpm' && 'pnpm-lock.yaml' || 'package-lock.json' }}
 
@@ -65,6 +66,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - name: Self-test the gate (asserts pass/fail/skip paths)
         run: bash qa/self-test.sh

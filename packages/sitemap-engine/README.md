@@ -25,7 +25,7 @@ import { buildSitemap } from "@website-hq/sitemap-engine";
 
 const tree = await buildSitemap({
   siteRoot: "/path/to/astro-site",
-  siteName: "5K IPTV",
+  siteName: "Site 1",
   includeDrafts: true, // default
   // now: new Date().toISOString(), // omit for deterministic `generatedAt: null`
 });
@@ -38,7 +38,7 @@ console.log(tree.stats);  // { pages, collections, entries, dynamicRoutes, maxDe
 
 ```bash
 # prints JSON to stdout; warnings go to stderr
-node bin/sitemap.ts <siteRoot> --name "5K IPTV" --pretty > sitemap.json
+node bin/sitemap.ts <siteRoot> --name "Site 1" --pretty > sitemap.json
 node bin/sitemap.ts <siteRoot> --no-drafts   # exclude draft entries/pages
 node bin/sitemap.ts <siteRoot> --stamp       # set generatedAt to now
 ```
@@ -48,7 +48,7 @@ node bin/sitemap.ts <siteRoot> --stamp       # set generatedAt to now
 ```jsonc
 {
   "generatedAt": null,                 // ISO string if --stamp/now passed, else null
-  "site": { "root": "/abs/path", "name": "5K IPTV", "baseUrl": "https://…" },
+  "site": { "root": "/abs/path", "name": "Site 1", "baseUrl": "https://…" },
   "node": {                            // root node, path "/"
     "id": "root",
     "path": "/",

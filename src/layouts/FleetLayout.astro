@@ -9,9 +9,11 @@ interface Props {
   title?: string;
   siteCount?: number;
   tags?: string[];
+  /** Roster (slug + name) for the sidebar add-tag dialog's site picker. */
+  siteOptions?: Array<{ slug: string; name: string }>;
 }
 
-const { title = 'Website HQ', siteCount, tags = [] } = Astro.props;
+const { title = 'Website HQ', siteCount, tags = [], siteOptions = [] } = Astro.props;
 ---
 
 <!doctype html>
@@ -41,9 +43,19 @@ const { title = 'Website HQ', siteCount, tags = [] } = Astro.props;
             <span class="side-empty">No tags yet</span>
           ) : (
             tags.map((t) => (
-              <a href={`/?tag=${encodeURIComponent(t)}`} class="tag-link">
-                <span class="tag" aria-hidden="true"></span>{t}
-              </a>
+              <span class="tag-row">
+                <a href={`/?tag=${encodeURIComponent(t)}`} class="tag-link">
+                  <span class="tag" aria-hidden="true"></span>{t}
+                </a>
+                <button
+                  type="button"
+                  class="tag-x"
+                  data-del-tag-all
+                  data-tag={t}
+                  title={`Remove tag "${t}" from all sites`}
+                  aria-label={`Remove tag ${t} from all sites`}
+                >×</button>
+              </span>
             ))
           )}
         </nav>
@@ -59,26 +71,87 @@ const { title = 'Website HQ', siteCount, tags = [] } = Astro.props;
       </main>
     </div>
 
+    <!-- Sidebar add-tag dialog: pick the site from the roster, no slug prompts. -->
+    <dialog class="side-dialog" id="side-tag-dialog">
+      <form class="side-dialog-form" id="side-tag-form" method="dialog">
+        <h2>Add a tag</h2>
+        {siteOptions.length === 0 ? (
+          <p class="side-dialog-empty">No sites yet — add a website first.</p>
+        ) : (
+          <label>
+            Site
+            <select id="side-tag-slug">
+              {siteOptions.map((s) => <option value={s.slug}>{s.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label>
+          Tag
+          <input id="side-tag-input" type="text" maxlength="40" placeholder="e.g. client, blog" />
+        </label>
+        <p class="side-tag-err" id="side-tag-err" role="alert" hidden></p>
+        <div class="side-dialog-actions">
+          <button type="button" class="sd-btn" id="side-tag-cancel">Cancel</button>
+          <button type="submit" class="sd-btn primary" disabled={siteOptions.length === 0}>Add tag</button>
+        </div>
+      </form>
+    </dialog>
+
     <script is:inline>
       (function () {
         const btn = document.getElementById('add-tag-side');
-        if (!btn) return;
-        btn.addEventListener('click', async function () {
-          const slug = window.prompt('Which site? Enter its slug (shown in the site URL, e.g. acme-blog):');
-          if (!slug || !slug.trim()) return;
-          const tag = window.prompt('Tag to add:');
-          if (!tag || !tag.trim()) return;
-          const res = await fetch('/api/tags', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ slug: slug.trim(), tag: tag.trim() }),
+        const dialog = document.getElementById('side-tag-dialog');
+        const form = document.getElementById('side-tag-form');
+        const errEl = document.getElementById('side-tag-err');
+
+        if (btn && dialog && form) {
+          btn.addEventListener('click', function () {
+            errEl.hidden = true;
+            document.getElementById('side-tag-input').value = '';
+            dialog.showModal();
           });
-          if (res.ok) {
-            window.location.href = '/';
-          } else {
-            const data = await res.json().catch(function () { return {}; });
-            window.alert(data.error || 'Failed to add tag.');
-          }
+          document.getElementById('side-tag-cancel').addEventListener('click', function () {
+            dialog.close();
+          });
+          form.addEventListener('submit', async function (e) {
+            e.preventDefault();
+            const slugEl = document.getElementById('side-tag-slug');
+            const slug = slugEl ? slugEl.value : '';
+            const tag = document.getElementById('side-tag-input').value.trim();
+            if (!slug || !tag) return;
+            const res = await fetch('/api/tags', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ slug: slug, tag: tag }),
+            });
+            if (res.ok) {
+              window.location.href = '/';
+            } else {
+              const data = await res.json().catch(function () { return {}; });
+              errEl.textContent = data.error || 'Failed to add tag.';
+              errEl.hidden = false;
+            }
+          });
+        }
+
+        // × next to a sidebar tag — removes the tag from EVERY site.
+        document.querySelectorAll('[data-del-tag-all]').forEach(function (el) {
+          el.addEventListener('click', async function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            const tag = el.getAttribute('data-tag');
+            const res = await fetch('/api/tags', {
+              method: 'DELETE',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ tag: tag }),
+            });
+            if (res.ok) {
+              window.location.href = '/';
+            } else {
+              const data = await res.json().catch(function () { return {}; });
+              window.alert(data.error || 'Failed to remove tag.');
+            }
+          });
         });
       })();
     </script>
@@ -149,6 +222,22 @@ const { title = 'Website HQ', siteCount, tags = [] } = Astro.props;
     flex: none;
     border: 1.5px solid #b5b5b5;
   }
+  .tag-row { display: flex; align-items: center; }
+  .tag-row .tag-link { flex: 1; min-width: 0; }
+  .tag-x {
+    background: transparent;
+    border: 0;
+    color: var(--ax-text-3);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: var(--ax-r-el);
+    visibility: hidden;
+  }
+  .tag-row:hover .tag-x { visibility: visible; }
+  .tag-x:hover { color: var(--ax-error); background: var(--ax-hover); }
   .tag-link {
     display: flex;
     align-items: center;
@@ -160,6 +249,40 @@ const { title = 'Website HQ', siteCount, tags = [] } = Astro.props;
     font-size: 13px;
   }
   .tag-link:hover { background: var(--ax-hover); color: var(--ax-text); }
+
+  .side-dialog {
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 0;
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    box-shadow: var(--ax-shadow-med);
+    width: min(92vw, 360px);
+  }
+  .side-dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .side-dialog-form { display: flex; flex-direction: column; gap: 14px; padding: 22px 22px 20px; }
+  .side-dialog-form h2 { font-size: 17px; font-weight: 700; }
+  .side-dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .side-dialog-form input, .side-dialog-form select {
+    height: 38px;
+    padding: 0 12px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    font: inherit;
+    font-size: 14px;
+  }
+  .side-dialog-empty { color: var(--ax-text-2); font-size: 13px; }
+  .side-tag-err { color: var(--ax-error); font-size: 13px; }
+  .side-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .sd-btn {
+    height: 38px; padding: 0 16px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .sd-btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .sd-btn:disabled { opacity: .6; cursor: default; }
   .sidebar { display: flex; flex-direction: column; }
   .grow-sp { flex: 1; }
   .logout-form { padding: 8px 10px 0; }

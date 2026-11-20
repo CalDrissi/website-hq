@@ -1,6 +1,8 @@
-// POST /api/tags — add a tag to a site. Backed by KV (binding DATA).
+// /api/tags — GET list, POST add a tag to a site, DELETE remove a tag (from
+// one site with { slug, tag }, or fleet-wide with { tag } only). Backed by KV
+// (binding DATA).
 import type { APIRoute } from 'astro';
-import { addTag, listTags, StoreError } from '../../lib/store';
+import { addTag, listTags, removeTag, StoreError } from '../../lib/store';
 import { getEnv } from '../../lib/env';
 
 export const prerender = false;
@@ -51,5 +53,27 @@ export const POST: APIRoute = async ({ request }) => {
       status: 302,
       headers: { Location: `/?error=${encodeURIComponent(message)}` },
     });
+  }
+};
+
+export const DELETE: APIRoute = async ({ request }) => {
+  const env = await getEnv();
+
+  let slug: string | undefined;
+  let tag = '';
+  try {
+    const body = (await request.json()) as { slug?: string; tag?: string };
+    slug = (body.slug ?? '').trim() || undefined;
+    tag = (body.tag ?? '').trim();
+  } catch {
+    return json({ error: 'Invalid JSON body.' }, 400);
+  }
+
+  try {
+    await removeTag(env.DATA, slug, tag);
+    return json({ ok: true });
+  } catch (err) {
+    const message = err instanceof StoreError ? err.message : 'Failed to remove tag.';
+    return json({ error: message }, 400);
   }
 };

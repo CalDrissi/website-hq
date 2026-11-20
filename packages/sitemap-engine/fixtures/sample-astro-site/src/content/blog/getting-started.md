@@ -1,5 +1,5 @@
 ---
-title: "Getting started with 5K IPTV"
+title: "Getting started with Site 1"
 pubDate: 2026-11-10
 author: "Sara"
 draft: false

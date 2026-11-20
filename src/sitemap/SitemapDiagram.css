@@ -258,3 +258,15 @@
   background: var(--ax-error-muted);
   border-radius: var(--ax-r-el);
 }
+
+/* ---- True empty state (sitemap loaded, zero pages) ---- */
+.smd-empty {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  font-family: var(--ax-font);
+  color: var(--ax-text-3, #8a8a8a);
+  font-size: 13.5px;
+  text-align: center;
+}

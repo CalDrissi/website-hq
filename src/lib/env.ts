@@ -37,3 +37,15 @@ export async function getEnv(): Promise<RuntimeEnv> {
     return {};
   }
 }
+
+/**
+ * Website HQ's Cloudflare account id — the single fallback used across the app.
+ * Prefer the CF_ACCOUNT_ID env var/secret; this constant is the account the
+ * Worker itself is deployed on.
+ */
+export const DEFAULT_CF_ACCOUNT_ID = '2e6317da2d1dfc46378b391151b150ce';
+
+/** Resolve the Cloudflare account id (env override first, then the default). */
+export function getCfAccountId(env: RuntimeEnv): string {
+  return (env.CF_ACCOUNT_ID ?? '').trim() || DEFAULT_CF_ACCOUNT_ID;
+}

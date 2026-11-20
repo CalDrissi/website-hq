@@ -53,6 +53,10 @@ export const prerender = false;
             <span>Website name</span>
             <input id="name" type="text" placeholder="Name this website" autofocus />
           </label>
+          <label>
+            <span>Production URL <em class="opt">(the live site, e.g. https://example.com — optional)</em></span>
+            <input id="siteurl" type="text" placeholder="https://example.com" />
+          </label>
           <div class="actions">
             <button class="btn primary" id="to-2">Next: connect repo →</button>
           </div>
@@ -109,7 +113,7 @@ export const prerender = false;
 
     <script is:inline>
       (function () {
-        const state = { name: '', provider: 'github', repo: null, cf: null };
+        const state = { name: '', url: '', provider: 'github', repo: null, cf: null };
 
         const $ = (s) => document.querySelector(s);
         const steps = Array.from(document.querySelectorAll('[data-step]'));
@@ -134,6 +138,7 @@ export const prerender = false;
           const name = $('#name').value.trim();
           if (!name) { $('#name').focus(); return; }
           state.name = name;
+          state.url = $('#siteurl').value.trim();
           show(2);
         });
 
@@ -235,6 +240,7 @@ export const prerender = false;
           const r = state.repo.meta, c = state.cf.meta;
           $('#review').innerHTML =
             '<div class="rrow"><span>Name</span><b>' + state.name + '</b></div>' +
+            '<div class="rrow"><span>Production URL</span><b>' + (state.url || '— not set') + '</b></div>' +
             '<div class="rrow"><span>Repo</span><b>' + state.repo.provider + ': ' + r.fullName + ' (' + r.branch + ')</b></div>' +
             '<div class="rrow"><span>Cloudflare</span><b>' + c.name + ' · ' + c.kind + ' · ' + c.status + '</b></div>';
           show(4);
@@ -250,6 +256,7 @@ export const prerender = false;
               headers: { 'content-type': 'application/json' },
               body: JSON.stringify({
                 name: state.name,
+                url: state.url,
                 provider: state.repo.provider,
                 repo: state.repo.input,
                 cfProject: state.cf.input,
@@ -298,6 +305,7 @@ export const prerender = false;
       .step.hidden, .hidden { display: none; }
 
       label, .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+      .opt { font-style: normal; color: var(--ax-text-3); font-size: 12px; }
       .flabel { font-size: 13px; color: var(--ax-text-2); }
       input {
         height: 40px; padding: 0 12px;

@@ -24,7 +24,7 @@ function allPaths(node: SitemapNode, acc: string[] = []): string[] {
 }
 
 test("builds a deterministic tree from the fixture", async () => {
-  const tree = await buildSitemap({ siteRoot: FIXTURE, siteName: "5K IPTV" });
+  const tree = await buildSitemap({ siteRoot: FIXTURE, siteName: "Site 1" });
 
   // Root is the home page, filled in from index.astro.
   assert.equal(tree.node.path, "/");
@@ -59,7 +59,7 @@ test("expands the blog collection under its dynamic route", async () => {
   const post = find(tree.node, "/blog/getting-started");
   assert.ok(post);
   assert.equal(post.kind, "collection-entry");
-  assert.equal(post.title, "Getting started with 5K IPTV");
+  assert.equal(post.title, "Getting started with Site 1");
   assert.equal(post.source?.collection, "blog");
   assert.deepEqual(post.meta?.languages, [
     { code: "EN", enabled: true },

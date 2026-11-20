@@ -2,24 +2,28 @@
 /**
  * Per-site Deploys section — route /sites/[site]/deploys.
  *
- * Reads live from the connected Cloudflare project (binding via the CF_API_TOKEN
- * Worker secret). Empty until the site has a connected CF project. No mock
- * deploys — when CF is unreachable or unconnected the page says so honestly.
+ * Reads live from the connected Cloudflare project (Worker secret CF_API_TOKEN):
+ *  - Pages projects: real deployment history via CloudflarePagesClient.listDeployments.
+ *  - Workers: real deployment list via the Workers deployments API
+ *    (/accounts/:id/workers/scripts/:name/deployments); when that call isn't
+ *    possible we say so honestly — never fake history.
+ * Uses the FULL stored record (getSiteBySlug) so kind/name/status are real.
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
-import { loadSitesFromKV } from '../../../data/sites';
-import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { getEnv, getCfAccountId } from '../../../lib/env';
 import { connectCloudflareProject } from '../../../cloudflare/project';
+import { CloudflareClient } from '../../../cloudflare/client';
+import { CloudflarePagesClient } from '../../../cloudflare/pages';
+import { deriveDeployState } from '../../../cloudflare/status';
+import type { CfDeployment } from '../../../cloudflare/types';
 
 export const prerender = false;
 
-const ACCOUNT_ID = '2e6317da2d1dfc46378b391151b150ce';
-
 const { site: slug } = Astro.params;
 const env = await getEnv();
-const roster = await loadSitesFromKV(env.DATA);
-const record = roster.find((s) => s.slug === slug) ?? null;
+const record = await getSiteBySlug(env.DATA, slug ?? '');
 
 const site: SiteSummary = {
   name: record?.name || slug || 'Site',
@@ -28,17 +32,96 @@ const site: SiteSummary = {
   allSitesHref: '/',
 };
 
+const accountId = getCfAccountId(env);
+const token = (env.CF_API_TOKEN ?? '').trim();
+
+// Bind fetch to globalThis — an unbound reference throws "Illegal invocation"
+// on the Workers runtime when called as a method.
+const boundFetch = ((...args: Parameters<typeof fetch>) => fetch(...args)) as typeof fetch;
+
 // Re-read the live status from Cloudflare when the site has a connected project.
 let liveStatus: string | null = null;
 let cfError: string | null = null;
-if (record?.cloudflare?.name) {
-  const result = await connectCloudflareProject(
-    record.cloudflare.name,
-    env.CF_ACCOUNT_ID || ACCOUNT_ID,
-    env.CF_API_TOKEN,
-  );
+if (record?.cloudflare?.name && token) {
+  const result = await connectCloudflareProject(record.cloudflare.name, accountId, env.CF_API_TOKEN);
   if (result.ok) liveStatus = result.project.status;
   else cfError = result.error;
+}
+
+// --- Real deploy history ---
+interface DeployRow {
+  id: string;
+  when: string;
+  state: string;
+  detail: string;
+}
+
+let history: DeployRow[] = [];
+let historyError: string | null = null;
+let workerHistoryUntracked = false;
+
+function fmtDate(iso: string | undefined): string {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  } catch {
+    return iso;
+  }
+}
+
+if (record?.cloudflare && token) {
+  const client = new CloudflareClient(
+    { accountId, apiToken: token, apiBaseUrl: 'https://api.cloudflare.com/client/v4' },
+    boundFetch,
+  );
+
+  if (record.cloudflare.kind === 'pages') {
+    try {
+      const pages = new CloudflarePagesClient(client, boundFetch);
+      const deployments: CfDeployment[] = await pages.listDeployments(record.cloudflare.name, {
+        perPage: 10,
+      });
+      history = deployments.map((d) => ({
+        id: d.short_id || d.id,
+        when: fmtDate(d.created_on),
+        state: deriveDeployState(d),
+        detail: [
+          d.environment,
+          d.deployment_trigger?.metadata?.branch,
+          d.deployment_trigger?.metadata?.commit_hash?.slice(0, 8),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      }));
+    } catch (err) {
+      historyError = `Could not list Pages deployments: ${(err as Error).message}`;
+    }
+  } else if (record.cloudflare.kind === 'worker') {
+    // Workers deployments API (gradual-deployments listing).
+    try {
+      const result = await client.request<{
+        deployments?: Array<{
+          id?: string;
+          created_on?: string;
+          source?: string;
+          strategy?: string;
+          author_email?: string;
+          versions?: Array<{ version_id?: string; percentage?: number }>;
+        }>;
+      }>(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(record.cloudflare.name)}/deployments`);
+      const deployments = result?.deployments ?? [];
+      history = deployments.slice(0, 10).map((d) => ({
+        id: (d.versions?.[0]?.version_id ?? d.id ?? '').slice(0, 8) || '—',
+        when: fmtDate(d.created_on),
+        state: 'deployed',
+        detail: [d.source, d.author_email].filter(Boolean).join(' · '),
+      }));
+      if (history.length === 0) workerHistoryUntracked = true;
+    } catch {
+      // The token may lack the Workers deployments read permission — be honest.
+      workerHistoryUntracked = true;
+    }
+  }
 }
 ---
 
@@ -64,7 +147,32 @@ if (record?.cloudflare?.name) {
           </span>
         </div>
         {cfError && <p class="err">Cloudflare: {cfError}</p>}
-        {(!liveStatus || liveStatus === 'none') && !cfError && (
+
+        <h3>History</h3>
+        {history.length > 0 ? (
+          <table class="hist">
+            <thead>
+              <tr><th>Deploy</th><th>When</th><th>State</th><th>Details</th></tr>
+            </thead>
+            <tbody>
+              {history.map((h) => (
+                <tr>
+                  <td><code>{h.id}</code></td>
+                  <td>{h.when}</td>
+                  <td>{h.state}</td>
+                  <td>{h.detail || '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : historyError ? (
+          <p class="err">{historyError}</p>
+        ) : workerHistoryUntracked ? (
+          <p class="muted">
+            Worker deploy history is not tracked yet — the Cloudflare Workers
+            deployments API returned nothing readable with the current token.
+          </p>
+        ) : (
           <p class="muted">No deployments recorded for this project yet.</p>
         )}
       </div>
@@ -80,10 +188,18 @@ if (record?.cloudflare?.name) {
     padding: 20px 22px;
   }
   .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 12px; }
+  .panel h3 { font-size: 13px; font-weight: 700; color: var(--ax-text-2); margin: 18px 0 8px; }
   .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
   .row { display: flex; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--ax-border); font-size: 13.5px; }
-  .row:last-of-type { border-bottom: none; }
   .k { color: var(--ax-text-3); width: 120px; flex: none; }
   .v { color: var(--ax-text); font-weight: 500; }
   .err { color: var(--ax-error); font-size: 13px; margin-top: 10px; }
+  .hist { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .hist th {
+    text-align: left; color: var(--ax-text-3); font-weight: 600;
+    padding: 6px 10px 6px 0; border-bottom: 1px solid var(--ax-border);
+  }
+  .hist td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--ax-border); color: var(--ax-text); }
+  .hist tr:last-child td { border-bottom: none; }
+  .hist code { font-family: ui-monospace, monospace; font-size: 12px; }
 </style>

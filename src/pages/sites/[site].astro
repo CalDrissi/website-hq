@@ -2,30 +2,26 @@
 /**
  * Per-site dashboard — route /sites/[site].
  *
- * Shell (SiteDashboardLayout: sidebar + header) wrapping the per-site dashboard
- * content and the interactive sitemap diagram island. Each fleet card on `/`
- * links here via /sites/<slug>.
+ * Shell (SiteDashboardLayout: sidebar + header) wrapping real connection cards
+ * (Git repo · Cloudflare project · live site) loaded from the FULL stored
+ * record (KV via getSiteBySlug) plus the interactive sitemap diagram island.
  *
- * HARD RULE: no mock/fake data. The site record is loaded from the HQ data layer
- * (D1 `sites` table) by slug. Until a DB binding exists / a site is registered,
- * this renders a TRUE empty state (header + empty sitemap canvas), never invented
- * stats or brands.
+ * HARD RULE: no mock/fake data. When no record exists for the slug this renders
+ * a TRUE empty state — never invented stats or brands.
  */
 import SiteDashboardLayout from '../../layouts/SiteDashboardLayout.astro';
 import SitemapDiagramSlot from '../../components/site-dashboard/SitemapDiagramSlot.astro';
 import type { SiteSummary } from '../../components/site-dashboard/SiteSidebar.astro';
-import { loadSitesFromKV } from '../../data/sites';
+import { getSiteBySlug } from '../../lib/store';
 import { getEnv } from '../../lib/env';
 
 export const prerender = false;
 
 const { site: slug } = Astro.params;
 
-// Look the site up in the real (KV-backed) data layer. Empty when no binding /
-// no row → TRUE empty state. (D1 is blocked by token perms; store is KV.)
+// Full stored record (repo + cloudflare + url) from the KV store.
 const env = await getEnv();
-const roster = await loadSitesFromKV(env.DATA);
-const record = roster.find((s) => s.slug === slug) ?? null;
+const record = await getSiteBySlug(env.DATA, slug ?? '');
 
 // SiteSummary for the sidebar. When there is no record yet we show the slug as a
 // neutral label rather than inventing a name — true empty state.
@@ -40,13 +36,61 @@ const hasData = record !== null;
 ---
 
 <SiteDashboardLayout site={site} title="Dashboard" activePage="dashboard">
-  <button class="btn primary" slot="header-actions" disabled>Edit site ↗</button>
-
   {!hasData && (
     <div class="empty-note">
-      No data for <strong>{slug}</strong> yet. Register this site in the HQ data
-      layer (D1) to populate its dashboard. The sitemap below loads from the
-      site's live route tree when available.
+      No data for <strong>{slug}</strong> yet. Add this site through the
+      onboarding wizard (<a href="/sites/new">+ Add website</a>) to populate its
+      dashboard. Site records live in the HQ KV store.
+    </div>
+  )}
+
+  {record && (
+    <div class="conn-cards">
+      <section class="conn-card" aria-label="Git repository connection">
+        <h2>Git repository</h2>
+        {record.repo ? (
+          <dl>
+            <div><dt>Provider</dt><dd>{record.repo.provider}</dd></div>
+            <div>
+              <dt>Repository</dt>
+              <dd><a href={record.repo.url} target="_blank" rel="noreferrer">{record.repo.fullName} ↗</a></dd>
+            </div>
+            <div><dt>Branch</dt><dd>{record.repo.branch}</dd></div>
+            {record.repo.lastCommit && (
+              <div><dt>Last commit</dt><dd><code>{record.repo.lastCommit}</code></dd></div>
+            )}
+          </dl>
+        ) : (
+          <p class="muted">No Git repo connected.</p>
+        )}
+      </section>
+
+      <section class="conn-card" aria-label="Cloudflare connection">
+        <h2>Cloudflare</h2>
+        {record.cloudflare ? (
+          <dl>
+            <div><dt>Kind</dt><dd>{record.cloudflare.kind}</dd></div>
+            <div><dt>Project</dt><dd>{record.cloudflare.name}</dd></div>
+            <div><dt>Status</dt><dd>{record.cloudflare.status}</dd></div>
+          </dl>
+        ) : (
+          <p class="muted">No Cloudflare project connected.</p>
+        )}
+      </section>
+
+      <section class="conn-card" aria-label="Live site">
+        <h2>Live site</h2>
+        {record.url ? (
+          <dl>
+            <div>
+              <dt>URL</dt>
+              <dd><a href={record.url} target="_blank" rel="noreferrer">{record.url.replace(/^https?:\/\//, '')} ↗</a></dd>
+            </div>
+          </dl>
+        ) : (
+          <p class="muted">No production URL set for this site.</p>
+        )}
+      </section>
     </div>
   )}
 
@@ -66,4 +110,30 @@ const hasData = record !== null;
     line-height: 1.5;
   }
   .empty-note strong { color: var(--ax-text); }
+  .empty-note a { color: var(--ax-info); }
+
+  .conn-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .conn-card {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 14px 16px;
+  }
+  .conn-card h2 {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ax-text-2);
+    margin: 0 0 8px;
+  }
+  .conn-card dl > div { display: flex; gap: 10px; padding: 4px 0; font-size: 13.5px; }
+  .conn-card dt { color: var(--ax-text-3); width: 100px; flex: none; }
+  .conn-card dd { color: var(--ax-text); min-width: 0; overflow-wrap: anywhere; }
+  .conn-card dd a { color: var(--ax-info); }
+  .conn-card code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; }
 </style>

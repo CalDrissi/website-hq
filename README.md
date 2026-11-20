@@ -3,8 +3,8 @@
 Self-hosted dashboard for managing a fleet of Astro websites on your own Cloudflare account —
 content, pages, deploys, and (later) business metrics from one place.
 
-- **HQ app:** Astro on Cloudflare Pages/Workers · **data:** D1 · **login:** Cloudflare Access · **media:** R2
-- **Per-site:** one GitHub repo each; content via Keystatic (pluggable CMS) through Astro's Content Layer
+- **HQ app:** Astro (server output) on a Cloudflare Worker · **data:** Workers KV (binding `DATA`; D1 blocked by token perms) · **login:** app-level password auth (Worker secrets `AUTH_USERNAME`/`AUTH_PASSWORD`, sessions in KV `SESSION`)
+- **Per-site:** one Git repo each — GitLab (incl. self-hosted via `GITLAB_URL`) or GitHub — plus a Cloudflare Pages project or Worker; the sitemap is generated live from the connected repo's tree. Content editing per managed site will come via the git-commit flow (see NOTE.md § CMS)
 - **Design:** Astryx Neutral, light mode
 
 Built with a standing fleet of specialized agents (one Docker container + git worktree each),

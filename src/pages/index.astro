@@ -18,10 +18,11 @@ const sites = activeTag
   ? allSites.filter((s) => (s.tags ?? []).some((t) => t === activeTag))
   : allSites;
 
+// Honest fleet summary: deployed = Cloudflare reports the site live; failing =
+// last deploy failed. Sites with no deploy yet are counted as not deployed.
 const total = sites.length;
-const down = sites.filter((s) => s.status === 'down').length;
-const warning = sites.filter((s) => s.status === 'warning').length;
-const healthy = total - down - warning;
+const deployed = sites.filter((s) => s.status === 'healthy').length;
+const failing = sites.filter((s) => s.status === 'down').length;
 
 const error = Astro.url.searchParams.get('error');
 
@@ -31,13 +32,17 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
 );
 ---
 
-<FleetLayout title="All sites · Website HQ" siteCount={total} tags={tags}>
+<FleetLayout
+  title="All sites · Website HQ"
+  siteCount={total}
+  tags={tags}
+  siteOptions={allSites.map((s) => ({ slug: s.slug, name: s.name }))}
+>
   <header class="topbar">
     <h1>All sites</h1>
     <div class="summary" aria-label="Fleet health summary">
-      <span><span class="dot healthy"></span>{healthy} healthy</span>
-      {warning > 0 && <span><span class="dot warning"></span>{warning} warning</span>}
-      {down > 0 && <span><span class="dot down"></span>{down} down</span>}
+      <span>{total} {total === 1 ? 'site' : 'sites'} · {deployed} deployed</span>
+      {failing > 0 && <span><span class="dot down"></span>{failing} failing</span>}
     </div>
     <div class="grow"></div>
     <a class="btn primary add-link" href="/sites/new" title="Add website" aria-label="Add website">+</a>
@@ -46,28 +51,90 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
   {error && <p class="error-banner" role="alert">{error}</p>}
 
   <FleetGrid sites={sites} />
+
+  <!-- Add-tag dialog: opened from a card's "+ tag" — the site is already known. -->
+  <dialog class="dialog" id="tag-dialog">
+    <form class="dialog-form" id="tag-form" method="dialog">
+      <h2>Add tag to <span id="tag-site-name"></span></h2>
+      <label>
+        Tag
+        <input id="tag-input" type="text" maxlength="40" placeholder="e.g. client, blog" />
+      </label>
+      <p class="tag-err hidden" id="tag-err" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn ghost" id="tag-cancel">Cancel</button>
+        <button type="submit" class="btn primary">Add tag</button>
+      </div>
+    </form>
+  </dialog>
 </FleetLayout>
 
 <script is:inline>
   (function () {
-    // Inline "add tag" on each site card.
+    const dialog = document.getElementById('tag-dialog');
+    const form = document.getElementById('tag-form');
+    const input = document.getElementById('tag-input');
+    const nameEl = document.getElementById('tag-site-name');
+    const errEl = document.getElementById('tag-err');
+    let currentSlug = null;
+
+    function showErr(msg) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+
+    // "+ tag" on each site card — the slug is known, only ask for the tag.
     document.querySelectorAll('[data-add-tag]').forEach((el) => {
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        currentSlug = el.getAttribute('data-add-tag');
+        const card = el.closest('.card');
+        nameEl.textContent = card?.querySelector('.name')?.textContent?.trim() || currentSlug;
+        input.value = '';
+        errEl.classList.add('hidden');
+        dialog.showModal();
+        input.focus();
+      });
+    });
+
+    document.getElementById('tag-cancel').addEventListener('click', () => dialog.close());
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const tag = input.value.trim();
+      if (!tag || !currentSlug) return;
+      const res = await fetch('/api/tags', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ slug: currentSlug, tag }),
+      });
+      if (res.ok) {
+        window.location.reload();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        showErr(data.error || 'Failed to add tag.');
+      }
+    });
+
+    // × on a card's tag chip — remove the tag from that site.
+    document.querySelectorAll('[data-del-tag]').forEach((el) => {
       el.addEventListener('click', async (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const slug = el.getAttribute('data-add-tag');
-        const tag = window.prompt('Add a tag for this site:');
-        if (!tag || !tag.trim()) return;
         const res = await fetch('/api/tags', {
-          method: 'POST',
+          method: 'DELETE',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ slug, tag: tag.trim() }),
+          body: JSON.stringify({
+            slug: el.getAttribute('data-slug'),
+            tag: el.getAttribute('data-tag'),
+          }),
         });
         if (res.ok) {
           window.location.reload();
         } else {
           const data = await res.json().catch(() => ({}));
-          window.alert(data.error || 'Failed to add tag.');
+          window.alert(data.error || 'Failed to remove tag.');
         }
       });
     });
@@ -100,6 +167,9 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
   .dot.healthy { background: var(--ax-success); }
   .dot.warning { background: #e6b400; }
   .dot.down { background: var(--ax-error); }
+
+  .hidden { display: none; }
+  .tag-err { color: var(--ax-error); font-size: 13px; }
 
   .error-banner {
     background: color-mix(in srgb, var(--ax-error) 10%, transparent);

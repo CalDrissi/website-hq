@@ -6,13 +6,10 @@
 // id/name + latest deploy status. A missing/insufficient token surfaces the
 // exact error. No faked success.
 import type { APIRoute } from 'astro';
-import { getEnv } from '../../../lib/env';
+import { getEnv, getCfAccountId } from '../../../lib/env';
 import { connectCloudflareProject } from '../../../cloudflare/project';
 
 export const prerender = false;
-
-// Website HQ's Cloudflare account (same account the Worker is deployed on).
-const ACCOUNT_ID = '2e6317da2d1dfc46378b391151b150ce';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -32,8 +29,7 @@ export const POST: APIRoute = async ({ request }) => {
     return json({ error: 'Invalid JSON body.' }, 400);
   }
 
-  const accountId = env.CF_ACCOUNT_ID || ACCOUNT_ID;
-  const result = await connectCloudflareProject(project, accountId, env.CF_API_TOKEN);
+  const result = await connectCloudflareProject(project, getCfAccountId(env), env.CF_API_TOKEN);
   if (result.ok) return json({ ok: true, project: result.project });
   return json(
     { ok: false, needsToken: result.needsToken, error: result.error },

@@ -6,7 +6,20 @@
 // The `Site` shape below is the contract the fleet overview depends on —
 // keep it stable when wiring the real source.
 
-export type SiteStatus = 'healthy' | 'warning' | 'down';
+export type SiteStatus = 'healthy' | 'warning' | 'down' | 'none';
+
+/**
+ * Map a stored Cloudflare deploy status onto the card rollup — honestly.
+ * live/active/success → healthy · failure/canceled → down ·
+ * building/deploying/queued → warning · anything else/none → 'none' (not deployed).
+ */
+export function statusFromCloudflare(cf?: { status?: string }): SiteStatus {
+  const s = (cf?.status ?? '').toLowerCase();
+  if (s === 'live' || s === 'active' || s === 'success') return 'healthy';
+  if (s === 'failed' || s === 'failure' || s === 'canceled') return 'down';
+  if (s === 'building' || s === 'deploying' || s === 'queued') return 'warning';
+  return 'none';
+}
 
 export interface Site {
   /** URL-safe slug; also the per-site dashboard route segment. */
@@ -95,7 +108,9 @@ export async function loadSitesFromKV(kv: unknown): Promise<Site[]> {
     slug: r.slug,
     name: r.name,
     url: r.url,
-    status: 'healthy' as SiteStatus,
+    // Honest rollup from the STORED Cloudflare status — no hardcoded 'healthy'.
+    status: statusFromCloudflare(r.cloudflare),
+    issue: statusFromCloudflare(r.cloudflare) === 'down' ? 'Deploy failed' : undefined,
     lastDeploy: '—',
     visitsPerDay: '—',
     tags: r.tags,

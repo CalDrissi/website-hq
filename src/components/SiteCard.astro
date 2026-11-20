@@ -26,8 +26,13 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
 
   <div class="body">
     <div class="title">
-      <span class={`dot ${site.status}`} aria-hidden="true"></span>
+      <span
+        class={`dot ${site.status}`}
+        aria-hidden="true"
+        title={site.status === 'none' ? 'Not deployed' : site.status}
+      ></span>
       <span class="name">{site.name}</span>
+      {site.status === 'none' && <span class="nd">not deployed</span>}
     </div>
     <span class="url">{site.url}</span>
 
@@ -45,7 +50,20 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
     </div>
 
     <div class="tags">
-      {(site.tags ?? []).map((t) => <span class="tag-chip">{t}</span>)}
+      {(site.tags ?? []).map((t) => (
+        <span class="tag-chip">
+          {t}
+          <button
+            type="button"
+            class="tag-x"
+            data-del-tag
+            data-slug={site.slug}
+            data-tag={t}
+            title={`Remove tag "${t}"`}
+            aria-label={`Remove tag ${t} from ${site.name}`}
+          >×</button>
+        </span>
+      ))}
       <button
         type="button"
         class="tag-add"
@@ -148,6 +166,8 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
   .dot.healthy { background: var(--ax-success); }
   .dot.warning { background: #e6b400; }
   .dot.down { background: var(--ax-error); }
+  .dot.none { background: var(--ax-border-em, #c9c9c9); }
+  .nd { color: var(--ax-text-3); font-size: 11.5px; font-weight: 500; }
 
   .url {
     display: block;
@@ -191,10 +211,25 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
     color: var(--ax-text-2);
     border: 1px solid var(--ax-border);
     border-radius: 999px;
-    padding: 2px 9px;
+    padding: 2px 6px 2px 9px;
     font-size: 11.5px;
     font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
   }
+  .tag-x {
+    background: transparent;
+    border: 0;
+    color: var(--ax-text-3);
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 2px;
+    border-radius: 999px;
+  }
+  .tag-x:hover { color: var(--ax-error); }
   .tag-add {
     background: transparent;
     border: 1px dashed var(--ax-border-em);

@@ -52,8 +52,15 @@ function SitemapDiagramInner({
     if (!src) return;
     let cancelled = false;
     loadSitemap(src)
-      .then((s) => !cancelled && setLoaded(s))
-      .catch((e) => !cancelled && setError(String(e)));
+      .then((s) => {
+        if (cancelled) return;
+        setError(null);
+        setLoaded(s);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setError(e instanceof Error ? e.message : String(e));
+      });
     return () => {
       cancelled = true;
     };
@@ -116,6 +123,16 @@ function SitemapDiagramInner({
 
   if (error) {
     return <div className="smd-error">Could not load sitemap: {error}</div>;
+  }
+
+  // Real empty tree (the sitemap loaded fine but has zero pages) — distinct
+  // from an error: show an honest empty-state message, not a blank canvas.
+  if (loaded && loaded.pages.length === 0) {
+    return (
+      <div className="smd-empty">
+        No pages found for this site yet — the connected repo has no routes to map.
+      </div>
+    );
   }
 
   return (

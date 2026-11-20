@@ -37,10 +37,12 @@ const allSitesHref = site.allSitesHref ?? '/';
       {site.issue && <span class="issue">{site.issue}</span>}
     </div>
     <div class="info">
-      <div class="name">{site.name} <span class="sw" title="Switch site">⇅</span></div>
-      <a class="url" href={site.url} target="_blank" rel="noreferrer">
-        {site.url.replace(/^https?:\/\//, '')} ↗
-      </a>
+      <div class="name">{site.name}</div>
+      {site.url && (
+        <a class="url" href={site.url} target="_blank" rel="noreferrer">
+          {site.url.replace(/^https?:\/\//, '')} ↗
+        </a>
+      )}
     </div>
   </div>
 
@@ -111,7 +113,6 @@ const allSitesHref = site.allSitesHref ?? '/';
     gap: 7px;
     justify-content: space-between;
   }
-  .name .sw { color: var(--ax-text-3); font-size: 11px; font-weight: 400; cursor: pointer; }
   .url { color: var(--ax-info); font-size: 12px; }
 
   .nav a {

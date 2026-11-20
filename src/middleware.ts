@@ -2,24 +2,28 @@
 //
 // Protects every app route. Unauthenticated requests to protected routes are
 // redirected to /login (browsers) or get 401 (API). Public: /login, the login
-// API, and static assets. Keystatic admin (/keystatic*) sits behind the gate.
+// API, and true static assets (explicit allowlist) only.
 
 import { defineMiddleware } from 'astro:middleware';
 import { SESSION_COOKIE, validateSession } from './lib/auth';
 import { getEnv } from './lib/env';
 
 // Paths that must stay reachable without a session.
-const PUBLIC_PATHS = new Set<string>(['/login', '/api/login']);
+const PUBLIC_PATHS = new Set<string>([
+  '/login',
+  '/api/login',
+  '/favicon.ico',
+  '/favicon.svg',
+  '/robots.txt',
+]);
 
 function isPublic(pathname: string): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
-  // Static assets emitted by Astro + anything under public assets.
+  // True static assets only — an explicit allowlist of asset prefixes. Never
+  // exempt by file extension: that would leave dynamic endpoints with asset-ish
+  // suffixes (e.g. /api/sites/x/sitemap.json) publicly readable.
   if (pathname.startsWith('/_astro/')) return true;
   if (pathname.startsWith('/_image')) return true; // astro image endpoint
-  if (/\.(css|js|mjs|map|png|jpe?g|svg|webp|avif|ico|woff2?|ttf|txt|json|xml|webmanifest)$/i.test(pathname)) {
-    return true;
-  }
-  if (pathname === '/favicon.ico' || pathname === '/robots.txt') return true;
   return false;
 }
 

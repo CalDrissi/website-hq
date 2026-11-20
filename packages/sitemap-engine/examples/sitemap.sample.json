@@ -2,8 +2,8 @@
   "generatedAt": null,
   "site": {
     "root": "/Users/caldrissi/orca/workspaces/website-hq-dev/sitemap-engine/packages/sitemap-engine/fixtures/sample-astro-site",
-    "name": "5K IPTV",
-    "baseUrl": "https://5kiptv.example"
+    "name": "Site 1",
+    "baseUrl": "https://site1.example"
   },
   "node": {
     "id": "root",
@@ -82,7 +82,7 @@
           {
             "id": "blog__getting-started",
             "path": "/blog/getting-started",
-            "title": "Getting started with 5K IPTV",
+            "title": "Getting started with Site 1",
             "kind": "collection-entry",
             "children": [],
             "source": {

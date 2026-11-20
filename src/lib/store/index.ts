@@ -216,7 +216,9 @@ export async function createConnectedSite(
   const site: StoredSite = {
     slug,
     name,
-    url: url || input.repo.url,
+    // The site's PRODUCTION url as entered by the user. Never fall back to the
+    // repo URL — an empty url is the honest state until the user provides one.
+    url,
     tags: [],
     createdAt: new Date().toISOString(),
     repo: input.repo,
@@ -248,6 +250,41 @@ export async function addTag(
     await writeAll(kv, sites);
   }
   return sites[idx];
+}
+
+/**
+ * Remove a tag. With a `slug`, removes it from that site only; with no slug,
+ * removes it from EVERY site (fleet-wide delete from the sidebar). Idempotent;
+ * case-insensitive match. Throws StoreError for bad input / unknown site.
+ */
+export async function removeTag(
+  kv: KVNamespace | undefined,
+  slug: string | undefined,
+  tag: string,
+): Promise<void> {
+  if (!kv) throw new StoreError('Persistence is not configured (no DATA binding).');
+  const clean = (tag ?? '').trim();
+  if (!clean) throw new StoreError('Tag is required.');
+
+  const sites = await listSites(kv);
+  const lower = clean.toLowerCase();
+  let changed = false;
+
+  if (slug) {
+    const idx = sites.findIndex((s) => s.slug === slug);
+    if (idx === -1) throw new StoreError('Site not found.');
+    const before = sites[idx].tags.length;
+    sites[idx].tags = sites[idx].tags.filter((t) => t.toLowerCase() !== lower);
+    changed = sites[idx].tags.length !== before;
+  } else {
+    for (const s of sites) {
+      const before = s.tags.length;
+      s.tags = s.tags.filter((t) => t.toLowerCase() !== lower);
+      if (s.tags.length !== before) changed = true;
+    }
+  }
+
+  if (changed) await writeAll(kv, sites);
 }
 
 /** All distinct tags across the fleet, sorted. */

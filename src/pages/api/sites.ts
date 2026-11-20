@@ -8,15 +8,12 @@
 // then persists via createConnectedSite. No name+url-only sites.
 import type { APIRoute } from 'astro';
 import { listSites, createConnectedSite, StoreError } from '../../lib/store';
-import { getEnv } from '../../lib/env';
+import { getEnv, getCfAccountId } from '../../lib/env';
 import { connectGitHubRepo } from '../../github/repo';
 import { connectGitLabRepo } from '../../gitlab/repo';
 import { connectCloudflareProject } from '../../cloudflare/project';
 
 export const prerender = false;
-
-// Website HQ's Cloudflare account.
-const ACCOUNT_ID = '2e6317da2d1dfc46378b391151b150ce';
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -33,9 +30,18 @@ export const GET: APIRoute = async () => {
 
 interface CreateBody {
   name?: string;
+  /** Production URL of the live site (NOT the repo URL). */
+  url?: string;
   provider?: string;
   repo?: string;
   cfProject?: string;
+}
+
+/** Normalize a user-entered production URL ("" stays "" — honest empty). */
+function normalizeSiteUrl(input: string): string {
+  const raw = input.trim();
+  if (!raw) return '';
+  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
 }
 
 export const POST: APIRoute = async ({ request }) => {
@@ -60,6 +66,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   const name = (body.name ?? '').trim();
+  const siteUrl = normalizeSiteUrl(body.url ?? '');
   const provider = (body.provider ?? '').toLowerCase();
   const repoInput = (body.repo ?? '').trim();
   const cfProject = (body.cfProject ?? '').trim();
@@ -90,7 +97,7 @@ export const POST: APIRoute = async ({ request }) => {
   // --- RE-VALIDATE the Cloudflare project connection server-side ---
   const cfResult = await connectCloudflareProject(
     cfProject,
-    env.CF_ACCOUNT_ID || ACCOUNT_ID,
+    getCfAccountId(env),
     env.CF_API_TOKEN,
   );
   if (!cfResult.ok) {
@@ -101,9 +108,10 @@ export const POST: APIRoute = async ({ request }) => {
   }
 
   try {
+    // Persist the PRODUCTION url the user entered — never the repo URL.
     const site = await createConnectedSite(env.DATA, {
       name,
-      url: repoResult.repo.url,
+      url: siteUrl,
       repo: {
         provider: repoResult.repo.provider,
         fullName: repoResult.repo.fullName,
