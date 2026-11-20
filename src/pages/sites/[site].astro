@@ -14,6 +14,7 @@ import SitemapDiagramSlot from '../../components/site-dashboard/SitemapDiagramSl
 import type { SiteSummary } from '../../components/site-dashboard/SiteSidebar.astro';
 import { getSiteBySlug } from '../../lib/store';
 import { getEnv } from '../../lib/env';
+import { getWorkerAnalytics, type WorkerAnalyticsResult } from '../../lib/analytics';
 
 export const prerender = false;
 
@@ -22,6 +23,13 @@ const { site: slug } = Astro.params;
 // Full stored record (repo + cloudflare + url) from the KV store.
 const env = await getEnv();
 const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+// Honest visit metrics: real CF GraphQL Workers analytics for worker sites.
+// Pages projects aren't wired for analytics yet — the card says so.
+let analytics: WorkerAnalyticsResult | null = null;
+if (record?.cloudflare?.kind === 'worker') {
+  analytics = await getWorkerAnalytics(env, record.cloudflare.name, 7);
+}
 
 // SiteSummary for the sidebar. When there is no record yet we show the slug as a
 // neutral label rather than inventing a name — true empty state.
@@ -97,6 +105,37 @@ const repoRef = record?.repo
           <p class="muted">No production URL set for this site.</p>
         )}
       </section>
+
+      <section class="conn-card" aria-label="Visit metrics">
+        <h2>Visits (7 days)</h2>
+        {!record.cloudflare ? (
+          <p class="muted">No Cloudflare project connected — no analytics source.</p>
+        ) : record.cloudflare.kind !== 'worker' ? (
+          <p class="muted">
+            Analytics for Pages projects isn't wired yet — only Worker request
+            analytics (Cloudflare GraphQL) is implemented.
+          </p>
+        ) : analytics && analytics.ok ? (
+          <div>
+            <dl>
+              <div><dt>Requests</dt><dd>{analytics.totalRequests.toLocaleString('en-US')}</dd></div>
+              <div><dt>Errors</dt><dd>{analytics.totalErrors.toLocaleString('en-US')}</dd></div>
+            </dl>
+            {analytics.perDay.length > 0 ? (
+              <ul class="perday">
+                {analytics.perDay.map((d) => (
+                  <li><span class="pd-date">{d.date}</span><span class="pd-n">{d.requests.toLocaleString('en-US')}</span></li>
+                ))}
+              </ul>
+            ) : (
+              <p class="muted">No requests recorded in the last 7 days.</p>
+            )}
+            <p class="fineprint">Source: Cloudflare Workers analytics (requests, not unique visitors).</p>
+          </div>
+        ) : (
+          <p class="muted err-inline">{analytics?.error ?? 'Analytics unavailable.'}</p>
+        )}
+      </section>
     </div>
   )}
 
@@ -142,4 +181,9 @@ const repoRef = record?.repo
   .conn-card dd a { color: var(--ax-info); }
   .conn-card code { font-family: ui-monospace, monospace; font-size: 12.5px; }
   .muted { color: var(--ax-text-2); font-size: 13.5px; }
+  .err-inline { color: var(--ax-error); }
+  .perday { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12.5px; }
+  .perday li { display: flex; justify-content: space-between; padding: 2px 0; color: var(--ax-text-2); }
+  .perday .pd-n { font-variant-numeric: tabular-nums; color: var(--ax-text); }
+  .fineprint { color: var(--ax-text-3); font-size: 11.5px; margin-top: 8px; }
 </style>

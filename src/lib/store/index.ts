@@ -40,6 +40,8 @@ export interface StoredCloudflare {
   name: string;
   /** Latest deploy state (normalized), e.g. 'live' | 'building' | 'none'. */
   status: string;
+  /** ISO timestamp of when `status` was last fetched from Cloudflare. */
+  fetchedAt?: string;
 }
 
 export interface StoredSite {
@@ -398,6 +400,29 @@ export async function setCloudflareStatus(
   const cf = sites[idx].cloudflare;
   if (!cf) throw new StoreError('Site has no Cloudflare project connected.');
   cf.status = status;
+  cf.fetchedAt = new Date().toISOString();
   await writeAll(kv, sites);
   return sites[idx];
+}
+
+/**
+ * Bulk update Cloudflare status snapshots in a SINGLE read-modify-write — used
+ * by the fleet-page freshness refresh so parallel per-site writes can't race
+ * each other. Unknown slugs / sites without a CF connection are skipped.
+ */
+export async function setCloudflareStatuses(
+  kv: KVNamespace | undefined,
+  updates: Array<{ slug: string; status: string; fetchedAt: string }>,
+): Promise<void> {
+  if (!kv || updates.length === 0) return;
+  const sites = await listSites(kv);
+  let changed = false;
+  for (const u of updates) {
+    const site = sites.find((s) => s.slug === u.slug);
+    if (!site?.cloudflare) continue;
+    site.cloudflare.status = u.status;
+    site.cloudflare.fetchedAt = u.fetchedAt;
+    changed = true;
+  }
+  if (changed) await writeAll(kv, sites);
 }

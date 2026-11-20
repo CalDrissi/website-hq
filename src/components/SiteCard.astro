@@ -1,6 +1,7 @@
 ---
 import type { Site } from '../data/sites';
 import { siteHref } from '../data/sites';
+import { checkedAgoLabel } from '../lib/status-refresh';
 
 interface Props {
   site: Site;
@@ -8,6 +9,9 @@ interface Props {
 
 const { site } = Astro.props;
 const href = siteHref(site);
+
+// "checked Xm ago" freshness label for the stored Cloudflare status snapshot.
+const checkedLabel = site.cloudflare ? checkedAgoLabel(site.statusCheckedAt) : null;
 
 // Map rollup status -> dot + card-accent class. Only warning/down tint the card.
 const statusClass = site.status === 'down' ? 'down' : site.status === 'warning' ? 'warning' : '';
@@ -89,6 +93,11 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
         </svg>
         {site.lastDeploy}
       </span>
+      {checkedLabel && (
+        <span class="checked" title="When the Cloudflare status was last fetched">
+          {checkedLabel}
+        </span>
+      )}
     </div>
   </div>
 </a>
@@ -255,4 +264,5 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
   .meta span { display: inline-flex; align-items: center; gap: 6px; }
   .meta svg { width: 14px; height: 14px; color: var(--ax-text-3); }
   .meta .stale, .meta .stale svg { color: var(--ax-on-warning); }
+  .meta .checked { color: var(--ax-text-3); font-size: 11.5px; margin-left: auto; }
 </style>

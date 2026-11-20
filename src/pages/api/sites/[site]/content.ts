@@ -61,7 +61,7 @@ export const PUT: APIRoute = async ({ params, request }) => {
   if (!site) return json({ error: 'Site not found.' }, 404);
   if (!site.repo) return json({ error: 'No Git repo connected to this site.' }, 422);
 
-  let body: { path?: unknown; content?: unknown; baseRef?: unknown };
+  let body: { path?: unknown; content?: unknown; baseRef?: unknown; create?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -72,8 +72,9 @@ export const PUT: APIRoute = async ({ params, request }) => {
   if (typeof body.content !== 'string') {
     return json({ error: 'content must be a string (the full new file content).' }, 400);
   }
+  const create = body.create === true;
   const baseRef = typeof body.baseRef === 'string' ? body.baseRef.trim() : '';
-  if (!baseRef) {
+  if (!baseRef && !create) {
     return json(
       { error: 'baseRef is required — GET the file first so the commit is conflict-safe.' },
       400,
@@ -84,7 +85,8 @@ export const PUT: APIRoute = async ({ params, request }) => {
     path,
     content: body.content,
     baseRef,
-    message: commitMessageFor(path),
+    create,
+    message: create ? `add(${path}): via Website HQ` : commitMessageFor(path),
   });
   if (!result.ok) {
     return json({ error: result.error, conflict: result.conflict === true }, result.status);

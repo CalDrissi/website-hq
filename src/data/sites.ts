@@ -46,6 +46,8 @@ export interface Site {
   repo?: { provider: 'github' | 'gitlab'; fullName: string; branch: string };
   /** Connected Cloudflare project (name + latest status), when onboarded. */
   cloudflare?: { name: string; status: string };
+  /** ISO timestamp of when the CF status snapshot was last fetched. */
+  statusCheckedAt?: string;
 }
 
 /** Per-site dashboard route for a given slug. */
@@ -120,5 +122,6 @@ export async function loadSitesFromKV(kv: unknown): Promise<Site[]> {
     cloudflare: r.cloudflare
       ? { name: r.cloudflare.name, status: r.cloudflare.status }
       : undefined,
+    statusCheckedAt: r.cloudflare?.fetchedAt,
   }));
 }

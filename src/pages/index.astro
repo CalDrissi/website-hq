@@ -6,10 +6,20 @@ import FleetLayout from '../layouts/FleetLayout.astro';
 import FleetGrid from '../components/FleetGrid.astro';
 import { loadSitesFromKV } from '../data/sites';
 import { getEnv } from '../lib/env';
+import { refreshStaleStatuses } from '../lib/status-refresh';
 
 export const prerender = false;
 
 const env = await getEnv();
+
+// Deploy-status freshness: snapshots older than 10 min are re-fetched live
+// before render (bounded: max 5 stalest, 3s each, single KV write).
+try {
+  await refreshStaleStatuses(env);
+} catch {
+  /* freshness is best-effort — stored snapshots still render with their age */
+}
+
 const allSites = await loadSitesFromKV(env.DATA);
 
 // Optional ?tag= filter (from the sidebar tag links).

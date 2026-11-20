@@ -20,6 +20,8 @@ import { CloudflareClient } from '../../../cloudflare/client';
 import { CloudflarePagesClient } from '../../../cloudflare/pages';
 import { deriveDeployState } from '../../../cloudflare/status';
 import type { CfDeployment } from '../../../cloudflare/types';
+import { listRepoTree } from '../../../lib/sitemap-data';
+import { detectCiSetup, gitlabCiTemplate, type CiDetection } from '../../../lib/ci-detect';
 
 export const prerender = false;
 
@@ -133,6 +135,21 @@ if (record?.cloudflare && token) {
     }
   }
 }
+
+// --- CI / deploy pipeline detection (from the LIVE repo tree, never hardcoded) ---
+let ci: CiDetection | null = null;
+let ciError: string | null = null;
+let ciTemplate: string | null = null;
+if (record?.repo) {
+  const tree = await listRepoTree(env, record);
+  if (tree.ok) {
+    ci = detectCiSetup(tree.files);
+    ciTemplate = gitlabCiTemplate(record.cloudflare?.name ?? record.slug);
+  } else {
+    ciError = tree.error;
+  }
+}
+const ciCommitSupported = record?.repo?.provider === 'gitlab';
 ---
 
 <SiteDashboardLayout site={site} title="Deploys" activePage="deploys">
@@ -214,7 +231,120 @@ if (record?.cloudflare && token) {
       </div>
     )}
   </section>
+
+  {record?.repo && (
+    <section class="panel ci-panel">
+      <h2>CI / deploy pipeline</h2>
+      {ciError ? (
+        <p class="err">Could not read the repo tree: {ciError}</p>
+      ) : ci && (
+        <div>
+          <h3>Detected (from the live repo tree, {ci.fileCount} files)</h3>
+          <div class="row"><span class="k">Repo layout</span><span class="v">{ci.layoutLabel}</span></div>
+          <div class="row"><span class="k">package.json</span><span class="v">{ci.hasPackageJson ? 'present' : 'not present'}</span></div>
+          <div class="row"><span class="k">Wrangler config</span><span class="v">{ci.hasWranglerConfig ? 'present' : 'not present'}</span></div>
+          <div class="row"><span class="k">.gitlab-ci.yml</span><span class="v">{ci.hasGitlabCi ? 'present' : 'not present'}</span></div>
+
+          {!ci.workerSourcePresent && record.cloudflare && (
+            <p class="muted ci-note">
+              This repo has no build tooling (no package.json, no wrangler
+              config) — it looks like a content repo. The source of the
+              <strong> {record.cloudflare.name}</strong> {record.cloudflare.kind} is
+              <em> not</em> in this repo, so a pipeline committed here cannot
+              deploy it until worker source + a wrangler config are added. If
+              the {record.cloudflare.kind} source lives in another repo, connect
+              that repo's project path in <a href={`/sites/${slug}/settings`}>site settings</a> instead.
+            </p>
+          )}
+
+          <h3>Wrangler-deploy pipeline template (.gitlab-ci.yml)</h3>
+          <p class="muted">
+            Read-only template for a wrangler deploy on every push to the
+            default branch. Requires the CI/CD variables
+            <code> CLOUDFLARE_API_TOKEN</code> (Workers Scripts:Edit) and
+            <code> CLOUDFLARE_ACCOUNT_ID</code> — documented in the file header.
+          </p>
+          <pre class="ci-template" id="ci-template" tabindex="0">{ciTemplate}</pre>
+          <div class="actions">
+            <button type="button" class="btn" id="ci-copy">Copy template</button>
+            {ciCommitSupported ? (
+              <button
+                type="button"
+                class="btn primary"
+                id="ci-commit"
+                disabled={ci.hasGitlabCi}
+                title={ci.hasGitlabCi
+                  ? 'The repo already has a .gitlab-ci.yml — edit it in the repo instead.'
+                  : 'Commit this template as .gitlab-ci.yml on the default branch'}
+              >Commit to repo</button>
+            ) : (
+              <span class="reason">Committing the template is only wired for GitLab repos.</span>
+            )}
+          </div>
+          <p class="action-msg" id="ci-msg" role="status" hidden></p>
+        </div>
+      )}
+    </section>
+  )}
 </SiteDashboardLayout>
+
+<script is:inline define:vars={{ ciSlug: slug ?? '', ciHasFile: ci?.hasGitlabCi ?? false }}>
+  (function () {
+    const tpl = document.getElementById('ci-template');
+    const copyBtn = document.getElementById('ci-copy');
+    const commitBtn = document.getElementById('ci-commit');
+    const msg = document.getElementById('ci-msg');
+    if (!tpl) return;
+
+    function show(text, isErr) {
+      if (!msg) return;
+      msg.textContent = text;
+      msg.classList.toggle('is-err', Boolean(isErr));
+      msg.hidden = false;
+    }
+
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async function () {
+        try {
+          await navigator.clipboard.writeText(tpl.textContent || '');
+          copyBtn.textContent = 'Copied ✓';
+          setTimeout(function () { copyBtn.textContent = 'Copy template'; }, 1800);
+        } catch (err) {
+          show('Copy failed: ' + err.message, true);
+        }
+      });
+    }
+
+    if (commitBtn && !commitBtn.disabled) {
+      commitBtn.addEventListener('click', async function () {
+        commitBtn.disabled = true;
+        show('Committing .gitlab-ci.yml…', false);
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(ciSlug) + '/content', {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              path: '.gitlab-ci.yml',
+              content: tpl.textContent || '',
+              create: !ciHasFile,
+              baseRef: '',
+            }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            show('Committed .gitlab-ci.yml' + (data.commit && data.commit.shortId ? ' (' + data.commit.shortId + ').' : '.'), false);
+          } else {
+            show(data.error || ('Commit failed (HTTP ' + res.status + ').'), true);
+            commitBtn.disabled = false;
+          }
+        } catch (err) {
+          show('Commit failed: ' + err.message, true);
+          commitBtn.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
 
 <script is:inline define:vars={{ slug: slug ?? '' }}>
   (function () {
@@ -342,4 +472,20 @@ if (record?.cloudflare && token) {
   .hist td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--ax-border); color: var(--ax-text); }
   .hist tr:last-child td { border-bottom: none; }
   .hist code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .ci-panel { margin-top: 16px; }
+  .ci-note { margin: 12px 0; }
+  .ci-note a { color: var(--ax-info); }
+  .ci-template {
+    background: var(--ax-bg);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    padding: 12px 14px;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow: auto;
+    max-height: 340px;
+    white-space: pre;
+    margin: 10px 0 12px;
+  }
 </style>

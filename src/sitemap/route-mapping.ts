@@ -132,6 +132,21 @@ export interface BuildFromFileListOptions {
   pagesDir?: string;
   /** Content collections dir prefix (default "src/content"). */
   contentDir?: string;
+  /** Page file extensions mapped to routes (default {@link PAGE_EXTENSIONS}). */
+  pageExtensions?: string[];
+  /**
+   * Top-level dirs under the pages dir to skip entirely — e.g. `api` for a
+   * Next.js pages router, where `pages/api/**` are endpoints, not pages.
+   */
+  excludeTopDirs?: string[];
+}
+
+/** Per-route metadata collected before assembly. */
+interface NodeMeta {
+  title: string;
+  sourceFile: string | null;
+  kind: 'page' | 'entry' | 'group';
+  collection?: string;
 }
 
 /**
@@ -154,6 +169,8 @@ export function buildSitemapFromFileList(
 ): Sitemap | null {
   const pagesDir = (opts.pagesDir ?? 'src/pages').replace(/\/+$/, '') + '/';
   const contentDir = (opts.contentDir ?? 'src/content').replace(/\/+$/, '') + '/';
+  const pageExts = opts.pageExtensions ?? PAGE_EXTENSIONS;
+  const excludeTop = new Set(opts.excludeTopDirs ?? []);
 
   // --- Routes from src/pages/** ---
   const routePaths = new Map<string, string>(); // routePath -> source file
@@ -164,7 +181,8 @@ export function buildSitemapFromFileList(
     sawPagesDir = true;
     const rel = file.slice(pagesDir.length);
     if (hasIgnoredSegment(rel)) continue;
-    if (!PAGE_EXTENSIONS.includes(extOf(rel))) continue;
+    if (excludeTop.size > 0 && excludeTop.has(rel.split('/')[0])) continue;
+    if (!pageExts.includes(extOf(rel))) continue;
     const routePath = fileToRoutePath(rel);
     if (!routePaths.has(routePath)) routePaths.set(routePath, file);
   }
@@ -194,12 +212,6 @@ export function buildSitemapFromFileList(
 
   // Concrete page paths: static routes + collection entries expanded against
   // the dynamic route that renders them.
-  interface NodeMeta {
-    title: string;
-    sourceFile: string | null;
-    kind: 'page' | 'entry' | 'group';
-    collection?: string;
-  }
   const concrete = new Map<string, NodeMeta>(); // path -> meta
   for (const r of staticRoutes) {
     concrete.set(r, {
@@ -240,6 +252,17 @@ export function buildSitemapFromFileList(
     }
   }
 
+  return assemble(concrete, opts);
+}
+
+/**
+ * Shared assembly step: given concrete route nodes, add synthetic group
+ * ancestors + a root, order deterministically, and emit the flat Sitemap.
+ */
+function assemble(
+  concrete: Map<string, NodeMeta>,
+  opts: Pick<BuildFromFileListOptions, 'siteId' | 'siteName' | 'generatedAt'>,
+): Sitemap {
   // Ensure every ancestor exists (synthetic group nodes) + a root.
   const paths = new Map<string, NodeMeta>(concrete);
   if (!paths.has('/')) {
@@ -288,4 +311,185 @@ export function buildSitemapFromFileList(
     generatedAt: opts.generatedAt ?? new Date().toISOString(),
     pages,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Multi-layout support: Next.js (pages + app router), plain static HTML.
+// ---------------------------------------------------------------------------
+
+/** Source-file extensions the Next.js pages/app routers turn into routes. */
+export const NEXT_PAGE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx'];
+
+/** Repo layouts {@link buildSitemapAuto} can map to a sitemap. */
+export type RepoLayout =
+  | 'astro'
+  | 'nextjs-app'
+  | 'nextjs-pages'
+  | 'content-plan'
+  | 'static-html';
+
+/** Human label for a detected layout (used by the UI). */
+export const REPO_LAYOUT_LABELS: Record<RepoLayout, string> = {
+  astro: 'Astro project (src/pages)',
+  'nextjs-app': 'Next.js app router (app/**/page.*)',
+  'nextjs-pages': 'Next.js pages router (pages/**)',
+  'content-plan': 'Content-plan repo (top-level pages/ of page files)',
+  'static-html': 'Plain static site (*.html files)',
+};
+
+function cleanPath(raw: string): string {
+  return raw.replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+/** The Next.js pages-router dir of a repo ("src/pages" preferred), or null. */
+function nextPagesDir(files: string[]): string | null {
+  for (const dir of ['src/pages', 'pages']) {
+    const prefix = dir + '/';
+    const hit = files.some((raw) => {
+      const f = cleanPath(raw);
+      if (!f.startsWith(prefix)) return false;
+      const rel = f.slice(prefix.length);
+      if (hasIgnoredSegment(rel)) return false;
+      if (rel.split('/')[0] === 'api') return false;
+      return NEXT_PAGE_EXTENSIONS.includes(extOf(rel));
+    });
+    if (hit) return dir;
+  }
+  return null;
+}
+
+// Matches app/**/page.{js,jsx,ts,tsx} (or under src/app).
+const NEXT_APP_PAGE_RE = /^(?:src\/)?app\/(?:(.*)\/)?page\.(?:js|jsx|ts|tsx)$/;
+
+/**
+ * Collect Next.js APP-ROUTER routes: every `page.*` file maps to its directory
+ * path. Route groups `(group)` and parallel-route slots `@slot` are dropped
+ * from the URL, per Next.js routing semantics. Returns route → source file.
+ */
+function collectNextAppRoutes(files: string[]): Map<string, string> {
+  const routes = new Map<string, string>();
+  for (const raw of files) {
+    const file = cleanPath(raw);
+    const m = NEXT_APP_PAGE_RE.exec(file);
+    if (!m) continue;
+    const dir = m[1] ?? '';
+    if (hasIgnoredSegment(dir)) continue;
+    const segs = dir
+      .split('/')
+      .filter((s) => s.length > 0 && !/^\(.*\)$/.test(s) && !s.startsWith('@'));
+    const route = normalizePath('/' + segs.join('/'));
+    if (!routes.has(route)) routes.set(route, file);
+  }
+  return routes;
+}
+
+/** Collect routes for a plain static site: every `*.html` file in the repo. */
+function collectStaticHtmlRoutes(files: string[]): Map<string, string> {
+  const routes = new Map<string, string>();
+  for (const raw of files) {
+    const file = cleanPath(raw);
+    if (hasIgnoredSegment(file)) continue;
+    if (extOf(file) !== '.html') continue;
+    const route = fileToRoutePath(file);
+    if (!routes.has(route)) routes.set(route, file);
+  }
+  return routes;
+}
+
+/** Assemble a sitemap from a plain route → source-file map (all kind 'page'). */
+function sitemapFromRouteMap(
+  routes: Map<string, string>,
+  opts: Pick<BuildFromFileListOptions, 'siteId' | 'siteName' | 'generatedAt'>,
+): Sitemap {
+  const concrete = new Map<string, NodeMeta>();
+  for (const [route, file] of routes) {
+    concrete.set(route, {
+      title: titleForPath(route, opts.siteName),
+      sourceFile: file,
+      kind: 'page',
+    });
+  }
+  return assemble(concrete, opts);
+}
+
+/** True when the repo has ≥1 Astro page file under src/pages. */
+function hasAstroPages(files: string[]): boolean {
+  return files.some((raw) => {
+    const f = cleanPath(raw);
+    if (!f.startsWith('src/pages/')) return false;
+    const rel = f.slice('src/pages/'.length);
+    return !hasIgnoredSegment(rel) && PAGE_EXTENSIONS.includes(extOf(rel));
+  });
+}
+
+/** True when the repo has ≥1 content-plan page file under top-level pages/. */
+function hasContentPlanPages(files: string[]): boolean {
+  return files.some((raw) => {
+    const f = cleanPath(raw);
+    if (!f.startsWith('pages/')) return false;
+    const rel = f.slice('pages/'.length);
+    return !hasIgnoredSegment(rel) && PAGE_EXTENSIONS.includes(extOf(rel));
+  });
+}
+
+/**
+ * Detect the repo layout from its file list — priority order: Astro, Next.js
+ * app router, Next.js pages router, content-plan `pages/`, static HTML.
+ * Returns null when none applies (callers keep their 422).
+ */
+export function detectRepoLayout(files: string[]): RepoLayout | null {
+  if (hasAstroPages(files)) return 'astro';
+  if (collectNextAppRoutes(files).size > 0) return 'nextjs-app';
+  if (nextPagesDir(files)) return 'nextjs-pages';
+  if (hasContentPlanPages(files)) return 'content-plan';
+  if (collectStaticHtmlRoutes(files).size > 0) return 'static-html';
+  return null;
+}
+
+export interface AutoSitemapResult {
+  sitemap: Sitemap;
+  layout: RepoLayout;
+}
+
+/**
+ * Build a sitemap from a repo file list, auto-detecting the layout
+ * ({@link detectRepoLayout}). Returns null when the repo is unmappable —
+ * callers surface the structured 422.
+ */
+export function buildSitemapAuto(
+  files: string[],
+  opts: Pick<BuildFromFileListOptions, 'siteId' | 'siteName' | 'generatedAt'>,
+): AutoSitemapResult | null {
+  const layout = detectRepoLayout(files);
+  if (!layout) return null;
+
+  switch (layout) {
+    case 'astro': {
+      const sitemap = buildSitemapFromFileList(files, opts);
+      return sitemap ? { sitemap, layout } : null;
+    }
+    case 'nextjs-app':
+      return { sitemap: sitemapFromRouteMap(collectNextAppRoutes(files), opts), layout };
+    case 'nextjs-pages': {
+      const dir = nextPagesDir(files)!;
+      const sitemap = buildSitemapFromFileList(files, {
+        ...opts,
+        pagesDir: dir,
+        contentDir: 'src/content',
+        pageExtensions: NEXT_PAGE_EXTENSIONS,
+        excludeTopDirs: ['api'],
+      });
+      return sitemap ? { sitemap, layout } : null;
+    }
+    case 'content-plan': {
+      const sitemap = buildSitemapFromFileList(files, {
+        ...opts,
+        pagesDir: 'pages',
+        contentDir: 'content',
+      });
+      return sitemap ? { sitemap, layout } : null;
+    }
+    case 'static-html':
+      return { sitemap: sitemapFromRouteMap(collectStaticHtmlRoutes(files), opts), layout };
+  }
 }

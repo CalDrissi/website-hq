@@ -14,10 +14,18 @@ import FleetLayout from '../layouts/FleetLayout.astro';
 import { getEnv } from '../lib/env';
 import { loadSitesFromKV } from '../data/sites';
 import { readConnections } from '../lib/connections';
+import { SESSION_COOKIE, getSessionUsername } from '../lib/auth';
+import { listUsers } from '../lib/auth/users';
 
 export const prerender = false;
 
 const env = await getEnv();
+
+// Team: KV users (PBKDF2-hashed) + the current session's username (for the
+// "can't remove yourself" guard in the UI) + the env-secret admin fallback.
+const teamUsers = await listUsers(env.DATA);
+const currentUser = await getSessionUsername(env, Astro.cookies.get(SESSION_COOKIE)?.value);
+const envAdmin = (env.AUTH_USERNAME ?? '').trim() || null;
 const allSites = await loadSitesFromKV(env.DATA);
 const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a, b) =>
   a.localeCompare(b),
@@ -176,7 +184,121 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
       </article>
     </div>
   </section>
+
+  <section class="section">
+    <h2>Team</h2>
+    <p class="section-sub">
+      Team members sign in with their own username + password. Passwords are
+      PBKDF2-hashed (100,000 iterations, per-user salt) in KV — never stored in
+      plaintext. {envAdmin && (
+        <>The built-in admin <strong>{envAdmin}</strong> (Worker secret) always
+        works as a fallback and can't be removed here.</>
+      )}
+    </p>
+
+    <div class="card team-card">
+      <h3>Users</h3>
+      {teamUsers.length === 0 ? (
+        <p class="meta">No team users yet — only the built-in admin can sign in.</p>
+      ) : (
+        <ul class="team-list">
+          {teamUsers.map((u) => (
+            <li>
+              <span class="team-name">
+                {u.username}
+                {currentUser && u.username.toLowerCase() === currentUser.toLowerCase() && (
+                  <em class="you">(you)</em>
+                )}
+              </span>
+              <span class="team-meta">added {u.createdAt.slice(0, 10)}</span>
+              <button
+                type="button"
+                class="btn"
+                data-remove-user={u.username}
+                disabled={currentUser !== null && u.username.toLowerCase() === currentUser.toLowerCase()}
+                title={currentUser !== null && u.username.toLowerCase() === currentUser.toLowerCase()
+                  ? "You can't remove yourself."
+                  : `Remove ${u.username}`}
+              >Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <form class="conn-form" id="add-user-form">
+        <label>
+          Username <span class="hint">(3-40 chars: letters, digits, . _ -)</span>
+          <input type="text" name="username" autocomplete="off" required minlength="3" maxlength="40" />
+        </label>
+        <label>
+          Password <span class="hint">(min 8 characters)</span>
+          <input type="password" name="password" autocomplete="new-password" required minlength="8" />
+        </label>
+        <p class="form-msg" role="alert" hidden></p>
+        <button type="submit" class="btn primary">Add user</button>
+      </form>
+    </div>
+  </section>
 </FleetLayout>
+
+<script is:inline>
+  (function () {
+    // Add a team user — server validates + hashes; reload on success.
+    const form = document.getElementById('add-user-form');
+    if (form) {
+      form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const msg = form.querySelector('.form-msg');
+        const btn = form.querySelector('button[type="submit"]');
+        msg.hidden = true;
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/users', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              username: form.querySelector('input[name="username"]').value.trim(),
+              password: form.querySelector('input[name="password"]').value,
+            }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            msg.textContent = data.error || 'Failed to add user.';
+            msg.hidden = false;
+            btn.disabled = false;
+          }
+        } catch (err) {
+          msg.textContent = 'Request failed: ' + err.message;
+          msg.hidden = false;
+          btn.disabled = false;
+        }
+      });
+    }
+
+    // Remove a team user (server enforces not-yourself / not-the-last-login).
+    document.querySelectorAll('[data-remove-user]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        const username = btn.getAttribute('data-remove-user');
+        if (!window.confirm('Remove user "' + username + '"? They can no longer sign in.')) return;
+        btn.disabled = true;
+        const res = await fetch('/api/users', {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ username: username }),
+        });
+        if (res.ok) {
+          window.location.reload();
+        } else {
+          const data = await res.json().catch(function () { return {}; });
+          window.alert(data.error || 'Failed to remove user.');
+          btn.disabled = false;
+        }
+      });
+    });
+  })();
+</script>
 
 <script is:inline>
   (function () {
@@ -281,4 +403,11 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
   }
   .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
   .btn:disabled { opacity: .55; cursor: default; }
+
+  .team-card { max-width: 560px; }
+  .team-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .team-list li { display: flex; align-items: center; gap: 12px; font-size: 13.5px; }
+  .team-name { font-weight: 600; min-width: 140px; }
+  .team-name .you { color: var(--ax-text-3); font-weight: 400; font-style: normal; margin-left: 6px; }
+  .team-meta { color: var(--ax-text-3); font-size: 12px; flex: 1; }
 </style>

@@ -95,6 +95,31 @@ export async function validateSession(env: AuthEnv, cookieValue: string | undefi
   return record !== null;
 }
 
+/**
+ * Resolve the username behind a valid session cookie (signature + KV record).
+ * Null when the cookie is missing/invalid/expired.
+ */
+export async function getSessionUsername(
+  env: AuthEnv,
+  cookieValue: string | undefined,
+): Promise<string | null> {
+  if (!cookieValue || !env.SESSION || !env.SESSION_SECRET) return null;
+  const dot = cookieValue.lastIndexOf('.');
+  if (dot <= 0) return null;
+  const sessionId = cookieValue.slice(0, dot);
+  const sig = cookieValue.slice(dot + 1);
+  const expected = await hmac(env.SESSION_SECRET, sessionId);
+  if (!constantTimeEqual(sig, expected)) return null;
+  const record = await env.SESSION.get(`sess:${sessionId}`);
+  if (!record) return null;
+  try {
+    const parsed = JSON.parse(record) as { username?: string };
+    return typeof parsed.username === 'string' ? parsed.username : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Destroy a session server-side (used on logout). */
 export async function destroySession(env: AuthEnv, cookieValue: string | undefined): Promise<void> {
   if (!cookieValue || !env.SESSION) return;

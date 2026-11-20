@@ -21,7 +21,7 @@
 import type { RuntimeEnv } from './env';
 import { getSiteBySlug, type StoredSite } from './store';
 import { resolveGitLabAuth, resolveGitHubAuth } from './connections';
-import { buildSitemapFromFileList } from '../sitemap/route-mapping';
+import { buildSitemapAuto } from '../sitemap/route-mapping';
 import type { Sitemap, SitemapPage } from '../sitemap/types';
 
 export const SITEMAP_CACHE_TTL_SECONDS = 300; // ~5 min
@@ -182,31 +182,21 @@ export async function getSitemapForSite(env: RuntimeEnv, slug: string): Promise<
 
   if (!listing.ok) return { ok: false, status: listing.status, error: listing.error, site };
 
-  let sitemap = buildSitemapFromFileList(listing.files, {
-    siteId: slug,
-    siteName: site.name,
-  });
+  // Auto-detect the repo layout: Astro src/pages, Next.js app/pages router,
+  // content-plan pages/, or plain static *.html (src/sitemap/route-mapping.ts).
+  const auto = buildSitemapAuto(listing.files, { siteId: slug, siteName: site.name });
 
-  // Fallback for content-plan repos: no src/pages, but a top-level pages/ dir
-  // of page files (e.g. pages/01-accueil.md). Still the repo's REAL structure.
-  if (!sitemap) {
-    sitemap = buildSitemapFromFileList(listing.files, {
-      siteId: slug,
-      siteName: site.name,
-      pagesDir: 'pages',
-      contentDir: 'content',
-    });
-  }
-
-  if (!sitemap) {
+  if (!auto) {
     return {
       ok: false,
       status: 422,
       error:
-        `Repo ${fullName} doesn't look like an Astro project — no src/pages (or pages/) directory on branch ${branch}.`,
+        `Repo ${fullName} has no mappable site layout on branch ${branch} — expected Astro src/pages, ` +
+        `Next.js app/ or pages/, a content-plan pages/ dir, or static *.html files.`,
       site,
     };
   }
+  const sitemap = auto.sitemap;
 
   if (env.DATA) {
     try {
@@ -219,6 +209,43 @@ export async function getSitemapForSite(env: RuntimeEnv, slug: string): Promise<
   }
 
   return { ok: true, sitemap, site, cache: 'miss' };
+}
+
+export type RepoTreeResult =
+  | { ok: true; files: string[] }
+  | { ok: false; status: number; error: string };
+
+/**
+ * List all blob paths of a site's connected repo (provider-resolved auth) —
+ * the same live tree read the sitemap uses, exposed for other detectors
+ * (e.g. the CI-setup card on the Deploys screen). No cache: callers that need
+ * freshness get the real tree.
+ */
+export async function listRepoTree(env: RuntimeEnv, site: StoredSite): Promise<RepoTreeResult> {
+  if (!site.repo) {
+    return { ok: false, status: 422, error: 'No Git repo connected to this site.' };
+  }
+  const { provider, fullName, branch } = site.repo;
+  if (provider === 'gitlab') {
+    const auth = await resolveGitLabAuth(env);
+    if (!auth.token) {
+      return {
+        ok: false,
+        status: 409,
+        error: 'GitLab is not connected — add a token in Settings → Connections (/settings).',
+      };
+    }
+    return listGitLabTree(fullName, branch, auth.token, auth.baseUrl);
+  }
+  const auth = await resolveGitHubAuth(env);
+  if (!auth.token) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'GitHub is not connected — add a token in Settings → Connections (/settings).',
+    };
+  }
+  return listGitHubTree(fullName, branch, auth.token);
 }
 
 // Web URL helpers moved to the pure module src/lib/repo-urls.ts (shared with

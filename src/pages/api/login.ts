@@ -1,6 +1,9 @@
 // POST /api/login — verify credentials, mint a session, set the cookie.
+// Credential resolution: KV team users first (PBKDF2 hashes, /settings Team),
+// then the AUTH_USERNAME/AUTH_PASSWORD Worker-secret fallback.
 import type { APIRoute } from 'astro';
 import { checkCredentials, createSession, sessionCookie } from '../../lib/auth';
+import { verifyUserPassword } from '../../lib/auth/users';
 import { getEnv } from '../../lib/env';
 
 export const prerender = false;
@@ -27,7 +30,9 @@ export const POST: APIRoute = async ({ request, url }) => {
     password = String(form.get('password') ?? '');
   }
 
-  const ok = checkCredentials(env, username, password);
+  const ok =
+    (await verifyUserPassword(env.DATA, username, password)) ||
+    checkCredentials(env, username, password);
   if (!ok) {
     if (wantsJson) {
       return new Response(JSON.stringify({ error: 'Invalid credentials' }), {

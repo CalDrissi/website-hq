@@ -241,6 +241,12 @@ export interface CommitFileInput {
   baseRef: string;
   /** Commit message; defaults to commitMessageFor(path). */
   message?: string;
+  /**
+   * Create a NEW file (the file must not exist yet) — baseRef is not required.
+   * GitLab: POST repository/files/:path · GitHub: PUT contents without `sha`.
+   * If the file already exists the provider rejects and we surface a 409.
+   */
+  create?: boolean;
 }
 
 export async function commitRepoFile(
@@ -251,7 +257,7 @@ export async function commitRepoFile(
   const repo = repoOf(site);
   if (!repo) return { ok: false, status: 422, error: 'No Git repo connected to this site.' };
   if (!isSafeRepoPath(input.path)) return { ok: false, status: 400, error: 'Invalid file path.' };
-  if (!input.baseRef) {
+  if (!input.baseRef && !input.create) {
     return {
       ok: false,
       status: 400,
@@ -275,8 +281,10 @@ export async function commitRepoFile(
       encodeURIComponent(input.path);
     let res: Response;
     try {
+      // POST creates a NEW file; PUT updates an existing one (conflict-guarded
+      // by last_commit_id).
       res = await fetch(fileUrl, {
-        method: 'PUT',
+        method: input.create ? 'POST' : 'PUT',
         headers: {
           'PRIVATE-TOKEN': auth.token,
           'Content-Type': 'application/json',
@@ -286,7 +294,7 @@ export async function commitRepoFile(
           branch: repo.branch,
           content: input.content,
           commit_message: message,
-          last_commit_id: input.baseRef,
+          ...(input.create ? {} : { last_commit_id: input.baseRef }),
         }),
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
@@ -305,6 +313,14 @@ export async function commitRepoFile(
       // update a file that has changed since you started editing it."
       const body = (await res.json().catch(() => null)) as { message?: string } | null;
       const msg = body?.message ?? '';
+      if (input.create && /already exists/i.test(msg)) {
+        return {
+          ok: false,
+          status: 409,
+          error: `${input.path} already exists on branch ${repo.branch} — reload and edit it instead.`,
+          conflict: true,
+        };
+      }
       if (/changed since|last_commit_id|does not match/i.test(msg) || res.status === 409) {
         return { ok: false, status: 409, error: CONFLICT_ERROR, conflict: true };
       }
@@ -371,7 +387,9 @@ export async function commitRepoFile(
       body: JSON.stringify({
         message,
         content: encodeBase64Utf8(input.content),
-        sha: input.baseRef,
+        // Omit `sha` when creating a new file — GitHub then requires the file
+        // to not exist (422 if it does, which we surface as a conflict).
+        ...(input.create ? {} : { sha: input.baseRef }),
         branch: repo.branch,
       }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
