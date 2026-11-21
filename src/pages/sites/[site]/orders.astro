@@ -1,0 +1,463 @@
+---
+/**
+ * Per-site Orders — route /sites/[site]/orders.
+ *
+ * Mirrors later/site-orders.mockup.html (stats row, filters, table, CSV
+ * export) on REAL data only: every row was POSTed by a real client to the
+ * public ingest endpoint POST /api/public/<slug>/order (gated by the per-site
+ * ingest secret). Stats are computed from the actual rows (per-currency
+ * revenue — no fake FX). Status workflow new → paid → fulfilled / cancelled
+ * via PATCH; delete with confirm. True empty state explains the wiring.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { listOrders, getIngestSecret } from '../../../lib/capture';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+const orders = await listOrders(env.DATA, slug ?? '');
+const secretConfigured = Boolean(await getIngestSecret(env.DATA, slug ?? ''));
+
+// --- real stats (30-day window; revenue split per currency — no invented FX) ---
+const DAY30 = 30 * 24 * 3600 * 1000;
+const recent = orders.filter((o) => Date.now() - new Date(o.createdAt).getTime() <= DAY30);
+const paidish = recent.filter((o) => o.status === 'paid' || o.status === 'fulfilled');
+const revenueByCurrency = new Map<string, number>();
+for (const o of paidish) {
+  revenueByCurrency.set(o.currency, (revenueByCurrency.get(o.currency) ?? 0) + o.amount);
+}
+const fmtAmount = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const revenueLabel =
+  revenueByCurrency.size === 0
+    ? '—'
+    : [...revenueByCurrency.entries()].map(([c, n]) => `${fmtAmount(n)} ${c}`).join(' · ');
+const avgLabel =
+  paidish.length === 0
+    ? '—'
+    : [...revenueByCurrency.entries()]
+        .map(([c, n]) => {
+          const count = paidish.filter((o) => o.currency === c).length;
+          return `${fmtAmount(n / count)} ${c}`;
+        })
+        .join(' · ');
+const cancelled30 = recent.filter((o) => o.status === 'cancelled').length;
+const currencies = [...new Set(orders.map((o) => o.currency))];
+
+const ingestUrl = `${Astro.url.origin}/api/public/${slug}/order`;
+const snippet = `fetch('${ingestUrl}', {
+  method: 'POST',
+  headers: {
+    'content-type': 'application/json',
+    'x-ingest-secret': '<YOUR_INGEST_SECRET>',
+  },
+  body: JSON.stringify({
+    items: [{ name: order.planName, qty: 1 }], // required (strings ok too)
+    amount: order.total,       // required — order total (number)
+    currency: order.currency,  // required — 3-letter code, e.g. 'MAD'
+    contact: order.email       // required — email or phone
+  }),
+});`;
+---
+
+<SiteDashboardLayout site={site} title="Orders" activePage="orders">
+  <Fragment slot="header-actions">
+    {orders.length > 0 && (
+      <a class="btn" href={`/api/sites/${slug}/orders?format=csv`} download>Export CSV</a>
+    )}
+  </Fragment>
+
+  {!secretConfigured && orders.length > 0 && (
+    <section class="panel warn-banner">
+      Ingest is currently <strong>disabled</strong> (no ingest secret) — new submissions get 401.
+      Generate a secret in <a href={`/sites/${slug}/settings`}>Settings → Integrations</a>.
+    </section>
+  )}
+
+  {orders.length === 0 ? (
+    <section class="panel">
+      <h2>No orders yet</h2>
+      <p class="muted">
+        Nothing captured so far — this screen fills up when <strong>{record.name}</strong> posts
+        checkout submissions to this HQ's public ingest endpoint. True empty state: no sample rows.
+      </p>
+      <h3 class="wire-h">Wire the site in 3 steps</h3>
+      <ol class="wire">
+        <li>
+          {secretConfigured ? (
+            <span>Ingest secret is configured ✓ — rotate or view its masked value in <a href={`/sites/${slug}/settings`}>Settings → Integrations</a>.</span>
+          ) : (
+            <span>Generate the site's ingest secret in <a href={`/sites/${slug}/settings`}>Settings → Integrations</a> (shown once, keep it in the site's env).</span>
+          )}
+        </li>
+        <li>POST checkout submissions to <code class="endpoint">{ingestUrl}</code></li>
+        <li>Send the secret in the <code>x-ingest-secret</code> header. Fields: <code>items</code>, <code>amount</code>, <code>currency</code>, <code>contact</code> (all required).</li>
+      </ol>
+      <div class="snippet-head">
+        <span>Copy-paste snippet for the site's checkout handler</span>
+        <button type="button" class="btn sm" id="copy-snippet">Copy</button>
+      </div>
+      <pre class="snippet" id="snippet-pre">{snippet}</pre>
+      <p class="muted fineprint">
+        CORS allows only {record.url ? <code>{record.url}</code> : 'the site’s production origin (set the production URL in Settings)'} for browser calls; server-side calls work from anywhere with the secret.
+        Rate limit: 20 submissions/hour per IP. Wrong secret → 401 · bad payload → 400 · unknown site → 404.
+      </p>
+    </section>
+  ) : (
+    <div id="orders-app" data-slug={slug} data-orders={JSON.stringify(orders)}>
+      <div class="stats">
+        <div class="stat">
+          <div class="l">Orders · 30 days</div>
+          <div class="v">{recent.length}</div>
+          <div class="d mut">{orders.length} all time</div>
+        </div>
+        <div class="stat">
+          <div class="l">Revenue · 30 days</div>
+          <div class="v sm-v">{revenueLabel}</div>
+          <div class="d mut">paid + fulfilled only</div>
+        </div>
+        <div class="stat">
+          <div class="l">Avg order</div>
+          <div class="v sm-v">{avgLabel}</div>
+          <div class="d mut">per currency — no FX conversion</div>
+        </div>
+        <div class="stat">
+          <div class="l">Cancelled · 30 days</div>
+          <div class="v">{cancelled30}</div>
+          <div class="d mut">{recent.filter((o) => o.status === 'new').length} awaiting payment</div>
+        </div>
+      </div>
+
+      <div class="or-filters">
+        <select id="or-status">
+          <option value="">All statuses</option>
+          <option value="new">New</option>
+          <option value="paid">Paid</option>
+          <option value="fulfilled">Fulfilled</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <select id="or-currency">
+          <option value="">All currencies</option>
+          {currencies.map((c) => <option value={c}>{c}</option>)}
+        </select>
+        <input id="or-search" type="search" placeholder="Search order id, contact, items…" />
+      </div>
+
+      <div class="or-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Order</th>
+              <th>Contact</th>
+              <th>Items</th>
+              <th class="r">Amount</th>
+              <th>Status</th>
+              <th>Date</th>
+              <th class="r"><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody id="or-rows"></tbody>
+        </table>
+        <div class="or-foot" id="or-foot"></div>
+      </div>
+      <p class="action-msg" id="or-msg" role="status" hidden></p>
+    </div>
+  )}
+
+  <dialog class="dialog" id="or-del-dialog">
+    <form class="dialog-form" method="dialog">
+      <h2>Delete this order?</h2>
+      <p class="muted">Permanently removes <strong id="or-del-name"></strong> from this site's orders. This cannot be undone.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="or-del-cancel">Cancel</button>
+        <button type="button" class="btn danger-btn" id="or-del-go">Delete order</button>
+      </div>
+    </form>
+  </dialog>
+</SiteDashboardLayout>
+
+<script is:inline>
+  (function () {
+    var copyBtn = document.getElementById('copy-snippet');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var pre = document.getElementById('snippet-pre');
+        navigator.clipboard.writeText(pre ? pre.textContent : '').then(function () {
+          copyBtn.textContent = 'Copied ✓';
+          setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
+        });
+      });
+    }
+
+    var app = document.getElementById('orders-app');
+    if (!app) return;
+    var slug = app.dataset.slug;
+    var orders = [];
+    try { orders = JSON.parse(app.dataset.orders || '[]'); } catch (e) { orders = []; }
+
+    var state = { status: '', currency: '', q: '' };
+    var rowsEl = document.getElementById('or-rows');
+    var footEl = document.getElementById('or-foot');
+    var msgEl = document.getElementById('or-msg');
+
+    // Allowed status transitions (the workflow): shown as row actions.
+    var NEXT = {
+      new: [['paid', 'Mark paid'], ['cancelled', 'Cancel']],
+      paid: [['fulfilled', 'Fulfil'], ['cancelled', 'Cancel']],
+      fulfilled: [],
+      cancelled: [['new', 'Reopen']],
+    };
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = text;
+      return n;
+    }
+    function pill(status) {
+      var map = { new: ['pend', 'New'], paid: ['pub', 'Paid'], fulfilled: ['ful', 'Fulfilled'], cancelled: ['refund', 'Cancelled'] };
+      var d = map[status] || ['pend', status];
+      return el('span', 'pill ' + d[0], d[1]);
+    }
+    function itemsLabel(o) {
+      return o.items.map(function (i) { return i.qty > 1 ? i.name + ' ×' + i.qty : i.name; }).join('; ');
+    }
+    function fmtDate(iso) {
+      var d = new Date(iso);
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ', ' +
+        d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    }
+    function showMsg(text, isErr) {
+      msgEl.textContent = text;
+      msgEl.classList.toggle('is-err', Boolean(isErr));
+      msgEl.hidden = false;
+      setTimeout(function () { msgEl.hidden = true; }, 5000);
+    }
+
+    function filtered() {
+      return orders.filter(function (o) {
+        if (state.status && o.status !== state.status) return false;
+        if (state.currency && o.currency !== state.currency) return false;
+        if (state.q) {
+          var q = state.q.toLowerCase();
+          var hay = (o.id + ' ' + o.contact + ' ' + itemsLabel(o)).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+    }
+
+    function render() {
+      var list = filtered();
+      rowsEl.textContent = '';
+      if (list.length === 0) {
+        var tr0 = el('tr');
+        var td0 = el('td', 'or-none', 'No orders match this filter.');
+        td0.colSpan = 7;
+        tr0.appendChild(td0);
+        rowsEl.appendChild(tr0);
+      }
+      list.forEach(function (o) {
+        var tr = el('tr');
+        tr.appendChild(el('td', 'or-id', o.id));
+        tr.appendChild(el('td', 'or-cust', o.contact));
+        var tdItems = el('td', 'or-items', itemsLabel(o));
+        tdItems.title = itemsLabel(o);
+        tr.appendChild(tdItems);
+        tr.appendChild(el('td', 'r or-amt', o.amount.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + o.currency));
+        var tdSt = el('td');
+        tdSt.appendChild(pill(o.status));
+        tr.appendChild(tdSt);
+        tr.appendChild(el('td', 'or-dim', fmtDate(o.createdAt)));
+        var tdAct = el('td', 'r or-acts');
+        (NEXT[o.status] || []).forEach(function (t) {
+          var b = el('button', 'btn xs', t[1]);
+          b.type = 'button';
+          b.addEventListener('click', function () { patchStatus(o, t[0]); });
+          tdAct.appendChild(b);
+        });
+        var del = el('button', 'btn xs danger-btn', 'Delete…');
+        del.type = 'button';
+        del.addEventListener('click', function () { openDelete(o); });
+        tdAct.appendChild(del);
+        tr.appendChild(tdAct);
+        rowsEl.appendChild(tr);
+      });
+      footEl.textContent = list.length + ' of ' + orders.length + ' order' + (orders.length === 1 ? '' : 's');
+    }
+
+    function patchStatus(o, status) {
+      fetch('/api/sites/' + encodeURIComponent(slug) + '/orders', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: o.id, status: status }),
+      }).then(function (res) { return res.json().then(function (d) { return { res: res, d: d }; }); })
+        .then(function (r) {
+          if (r.res.ok && r.d.ok) {
+            o.status = status;
+            render();
+            showMsg('Order marked ' + status + ' ✓ (stats refresh on reload)');
+          } else {
+            showMsg(r.d.error || ('Update failed (HTTP ' + r.res.status + ')'), true);
+          }
+        })
+        .catch(function (e) { showMsg('Update failed: ' + e.message, true); });
+    }
+
+    var dlg = document.getElementById('or-del-dialog');
+    var pendingDelete = null;
+    function openDelete(o) {
+      pendingDelete = o;
+      document.getElementById('or-del-name').textContent = o.id + ' (' + o.contact + ')';
+      dlg.showModal();
+    }
+    document.getElementById('or-del-cancel').addEventListener('click', function () { dlg.close(); });
+    document.getElementById('or-del-go').addEventListener('click', function () {
+      if (!pendingDelete) return;
+      var o = pendingDelete;
+      fetch('/api/sites/' + encodeURIComponent(slug) + '/orders', {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: o.id }),
+      }).then(function (res) { return res.json().then(function (d) { return { res: res, d: d }; }); })
+        .then(function (r) {
+          dlg.close();
+          if (r.res.ok && r.d.ok) {
+            orders = orders.filter(function (x) { return x.id !== o.id; });
+            if (orders.length === 0) { window.location.reload(); return; }
+            render();
+            showMsg('Order deleted ✓');
+          } else {
+            showMsg(r.d.error || ('Delete failed (HTTP ' + r.res.status + ')'), true);
+          }
+        })
+        .catch(function (e) { dlg.close(); showMsg('Delete failed: ' + e.message, true); });
+    });
+
+    document.getElementById('or-status').addEventListener('change', function (ev) { state.status = ev.target.value; render(); });
+    document.getElementById('or-currency').addEventListener('change', function (ev) { state.currency = ev.target.value; render(); });
+    document.getElementById('or-search').addEventListener('input', function (ev) { state.q = ev.target.value.trim(); render(); });
+
+    render();
+  })();
+</script>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .panel h2 { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .fineprint { font-size: 12.5px; color: var(--ax-text-3); margin-top: 12px; }
+  .warn-banner { background: #fff5d1; border-color: #f1dc8a; color: #6b5000; font-size: 13.5px; }
+  .warn-banner a { color: #0074e2; }
+
+  .wire-h { font-size: 13.5px; font-weight: 700; margin: 14px 0 6px; }
+  .wire { margin: 0 0 14px 18px; padding: 0; font-size: 13.5px; color: var(--ax-text-2); line-height: 1.8; }
+  .wire a { color: var(--ax-info, #0074e2); }
+  .wire code, .endpoint {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    background: var(--ax-bg); border: 1px solid var(--ax-border); border-radius: 4px; padding: 1px 5px;
+  }
+  .snippet-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12.5px; color: var(--ax-text-3); margin-bottom: 6px;
+  }
+  .snippet {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    background: #0f1419; color: #e6edf3; border-radius: 8px; padding: 14px 16px;
+    overflow-x: auto; line-height: 1.6; margin: 0;
+  }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  .stat {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); padding: 14px 16px;
+  }
+  .stat .l { color: var(--ax-text-2); font-size: 13px; }
+  .stat .v { font-size: 24px; font-weight: 600; margin: 4px 0 2px; letter-spacing: -.02em; }
+  .stat .v.sm-v { font-size: 18px; }
+  .stat .d { font-size: 12.5px; font-weight: 500; }
+  .mut { color: var(--ax-text-3); }
+
+  .or-filters { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .or-filters select, .or-filters input {
+    font: inherit; font-size: 13px; border: 1px solid var(--ax-border); border-radius: 7px;
+    padding: 6px 9px; background: var(--ax-surface); color: var(--ax-text-2);
+  }
+  .or-filters input { width: 240px; margin-left: auto; color: var(--ax-text); }
+
+  .or-table {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); overflow: hidden;
+  }
+  .or-table table { width: 100%; border-collapse: collapse; }
+  .or-table :global(th) {
+    text-align: left; font-size: 12px; font-weight: 500; color: var(--ax-text-3);
+    padding: 10px 14px; border-bottom: 1px solid var(--ax-border); background: var(--ax-bg); white-space: nowrap;
+  }
+  .or-table :global(td) {
+    padding: 11px 14px; border-bottom: 1px solid #f0f0f0; font-size: 13px; white-space: nowrap;
+  }
+  .or-table :global(tr:last-child td) { border-bottom: 0; }
+  .or-table :global(th.r), .or-table :global(td.r) { text-align: right; }
+  .or-table :global(td.or-none) { color: var(--ax-text-3); }
+  .or-table :global(.or-id) {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: var(--ax-info, #0074e2);
+  }
+  .or-table :global(.or-cust) { font-weight: 500; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .or-table :global(.or-items) { color: var(--ax-text-2); max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .or-table :global(.or-amt) { font-weight: 600; }
+  .or-table :global(.or-dim) { color: var(--ax-text-3); font-size: 12.5px; }
+  .or-table :global(.or-acts) { display: flex; gap: 6px; justify-content: flex-end; }
+  .or-foot { padding: 10px 14px; font-size: 12.5px; color: var(--ax-text-3); border-top: 1px solid var(--ax-border); }
+
+  :global(.pill) { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 12px; white-space: nowrap; }
+  :global(.pill.pub) { background: #e4f1de; color: #198100; }
+  :global(.pill.pend) { background: #e2eefb; color: #0058ad; }
+  :global(.pill.ful) { background: #e4f1de; color: #0b5c2e; }
+  :global(.pill.refund) { background: #f1f5f9; color: #64748b; }
+
+  :global(.btn.xs) { min-height: 26px; padding: 2px 9px; font-size: 12px; }
+  .btn.sm { min-height: 28px; padding: 3px 11px; font-size: 12.5px; }
+  :global(.danger-btn) { color: #c9303a; border-color: rgba(201, 48, 58, .4); }
+  :global(.danger-btn:hover) { background: rgba(201, 48, 58, .06); }
+
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 10px 0 0; }
+  .action-msg.is-err { color: var(--ax-error, #c9303a); }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text); width: min(92vw, 440px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+</style>

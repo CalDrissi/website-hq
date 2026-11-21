@@ -46,6 +46,13 @@ const SUBPATH: Record<NavKey, string> = {
   dashboard: '',
   pages: '/pages',
   posts: '/posts',
+  media: '/media',
+  pricing: '/pricing',
+  markets: '/markets',
+  leads: '/leads',
+  orders: '/orders',
+  analytics: '/analytics',
+  seo: '/seo',
   deploys: '/deploys',
   settings: '/settings',
 };
@@ -143,13 +150,16 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
     background: var(--ax-surface);
     border: 1px solid var(--ax-border);
     border-radius: var(--ax-r-el);
-    overflow: hidden;
+    /* No overflow:hidden here — it would CLIP the absolutely-positioned
+       site-switcher dropdown. The thumb clips itself instead. */
     margin-bottom: 14px;
   }
   .thumb {
     height: 92px;
     background: #eee;
     position: relative;
+    overflow: hidden;
+    border-radius: calc(var(--ax-r-el) - 1px) calc(var(--ax-r-el) - 1px) 0 0;
   }
   .thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
   .issue {
@@ -164,7 +174,15 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
     box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
   }
   .info { padding: 9px 11px; }
-  .url { color: var(--ax-info); font-size: 12px; }
+  .url {
+    color: var(--ax-info);
+    font-size: 12px;
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 
   /* --- Site switcher (native details/summary = keyboard accessible) --- */
   .switcher { position: relative; }
@@ -201,20 +219,23 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
   }
   .switcher[open] .chev { transform: rotate(180deg); }
   .switcher-menu {
+    /* Overlays the nav below — solid surface, high z-index, and NO ancestor
+       may clip it (`.site` deliberately has no overflow:hidden). */
     position: absolute;
-    z-index: 30;
+    z-index: 120;
     top: calc(100% + 6px);
-    left: -4px;
-    right: -4px;
+    left: -8px;
+    right: -8px;
     margin: 0;
     padding: 4px;
     list-style: none;
     background: var(--ax-surface);
     border: 1px solid var(--ax-border);
     border-radius: var(--ax-r-el);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
     max-height: 280px;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
   }
   .switcher-menu a {
     display: block;

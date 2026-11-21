@@ -329,6 +329,34 @@ if (record.repo) {
     {record.cloudflare?.fetchedAt && (
       <p class="fineprint">Cloudflare status snapshot {relTime(record.cloudflare.fetchedAt) ?? record.cloudflare.fetchedAt}.</p>
     )}
+
+    <div class="capture-block" id="capture-block">
+      <h3>Lead &amp; order capture</h3>
+      <p class="cap-sub">
+        The site's public pages POST into this HQ — see
+        <a href={`/sites/${slug}/leads`}> Leads</a> and
+        <a href={`/sites/${slug}/orders`}> Orders</a> for the wiring snippets.
+        Requests must carry the per-site ingest secret in the
+        <code>x-ingest-secret</code> header.
+      </p>
+      <div class="cap-endpoints">
+        <code id="cap-lead-url">{Astro.url.origin}/api/public/{slug}/lead</code>
+        <code id="cap-order-url">{Astro.url.origin}/api/public/{slug}/order</code>
+      </div>
+      <div class="cap-row">
+        <span class="cap-state" id="cap-state">Checking…</span>
+        <button type="button" class="btn" id="cap-rotate" hidden>Rotate secret</button>
+        <button type="button" class="btn primary" id="cap-generate" hidden>Generate secret</button>
+      </div>
+      <div class="cap-reveal" id="cap-reveal" hidden>
+        <p class="cap-once">New ingest secret — <strong>shown once</strong>, store it in the site's env now:</p>
+        <div class="cap-secret-row">
+          <code id="cap-secret"></code>
+          <button type="button" class="btn sm" id="cap-copy">Copy</button>
+        </div>
+      </div>
+      <p class="form-msg" id="cap-msg" role="status" hidden></p>
+    </div>
   </section>
 
   {record && (
@@ -367,6 +395,97 @@ if (record.repo) {
     </section>
   )}
 </SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: record?.slug ?? '' }}>
+  // --- Ingest secret (Lead & order capture) — GET state, POST generate/rotate ---
+  (function () {
+    if (!slug) return;
+    var stateEl = document.getElementById('cap-state');
+    var genBtn = document.getElementById('cap-generate');
+    var rotBtn = document.getElementById('cap-rotate');
+    var reveal = document.getElementById('cap-reveal');
+    var secretEl = document.getElementById('cap-secret');
+    var copyBtn = document.getElementById('cap-copy');
+    var capMsg = document.getElementById('cap-msg');
+    if (!stateEl) return;
+
+    var api = '/api/sites/' + encodeURIComponent(slug) + '/ingest-secret';
+
+    function setState(configured, masked) {
+      if (configured) {
+        stateEl.textContent = 'Secret configured: ' + masked + ' — rotating invalidates the current one immediately.';
+        genBtn.hidden = true;
+        rotBtn.hidden = false;
+      } else {
+        stateEl.textContent = 'No ingest secret yet — the public endpoints return 401 until one is generated.';
+        genBtn.hidden = false;
+        rotBtn.hidden = true;
+      }
+    }
+
+    fetch(api)
+      .then(function (r) { return r.json(); })
+      .then(function (d) { setState(Boolean(d.configured), d.masked || ''); })
+      .catch(function () { stateEl.textContent = 'Could not load ingest state.'; });
+
+    function generate(confirmFirst) {
+      if (confirmFirst && !window.confirm('Rotate the ingest secret? The site keeps posting with the OLD secret and will get 401s until you update its env.')) return;
+      genBtn.disabled = true;
+      rotBtn.disabled = true;
+      capMsg.hidden = true;
+      fetch(api, { method: 'POST' })
+        .then(function (r) { return r.json().then(function (d) { return { r: r, d: d }; }); })
+        .then(function (x) {
+          genBtn.disabled = false;
+          rotBtn.disabled = false;
+          if (x.r.ok && x.d.ok) {
+            secretEl.textContent = x.d.secret;
+            reveal.hidden = false;
+            setState(true, '…' + x.d.secret.slice(-4));
+          } else {
+            capMsg.textContent = x.d.error || ('Failed (HTTP ' + x.r.status + ').');
+            capMsg.classList.add('err');
+            capMsg.hidden = false;
+          }
+        })
+        .catch(function (e) {
+          genBtn.disabled = false;
+          rotBtn.disabled = false;
+          capMsg.textContent = 'Failed: ' + e.message;
+          capMsg.classList.add('err');
+          capMsg.hidden = false;
+        });
+    }
+    genBtn.addEventListener('click', function () { generate(false); });
+    rotBtn.addEventListener('click', function () { generate(true); });
+    copyBtn.addEventListener('click', function () {
+      navigator.clipboard.writeText(secretEl.textContent || '').then(function () {
+        copyBtn.textContent = 'Copied ✓';
+        setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
+      });
+    });
+  })();
+</script>
+
+<style>
+  .capture-block { border-top: 1px solid var(--ax-border); margin-top: 16px; padding-top: 14px; }
+  .capture-block h3 { font-size: 13.5px; font-weight: 700; margin: 0 0 6px; }
+  .cap-sub { font-size: 13px; color: var(--ax-text-2); margin: 0 0 10px; line-height: 1.55; }
+  .cap-sub a { color: var(--ax-info, #0074e2); }
+  .cap-sub code, .cap-endpoints code, .cap-secret-row code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    background: var(--ax-bg); border: 1px solid var(--ax-border); border-radius: 4px; padding: 1px 6px;
+  }
+  .cap-endpoints { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; align-items: flex-start; }
+  .cap-endpoints code { padding: 4px 8px; }
+  .cap-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .cap-state { font-size: 13px; color: var(--ax-text-2); }
+  .cap-reveal { margin-top: 12px; }
+  .cap-once { font-size: 13px; color: #6b5000; margin: 0 0 6px; }
+  .cap-secret-row { display: flex; align-items: center; gap: 8px; }
+  .cap-secret-row code { padding: 6px 10px; word-break: break-all; }
+  .btn.sm { min-height: 28px; padding: 3px 11px; font-size: 12.5px; }
+</style>
 
 <script is:inline define:vars={{ slug: record?.slug ?? '', siteName: record?.name ?? '' }}>
   (function () {

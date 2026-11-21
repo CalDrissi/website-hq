@@ -1,0 +1,295 @@
+---
+/**
+ * Per-site Pricing & plans — route /sites/[site]/pricing.
+ *
+ * Mirrors later/site-pricing.mockup.html but renders ONLY real pricing data
+ * found in the connected repo (src/lib/pricing-data.ts): pricing-shaped files
+ * (pricing/plans/tarifs…) are detected in the live repo tree, the selected
+ * file is fetched from the provider and its plans parsed out of markdown
+ * tables (or JSON). Never sample plans. Honest empty state with a "create
+ * pricing file" commit action (403s honestly on a read-only token); edits go
+ * through the git-backed editor (/sites/<slug>/edit?path=…).
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { listRepoTree } from '../../../lib/sitemap-data';
+import { getRepoFile, isSafeRepoPath } from '../../../lib/content-files';
+import { repoFileUrl } from '../../../lib/repo-urls';
+import { findPricingFiles, parsePricingFile, type ParsedPricing } from '../../../lib/pricing-data';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+// --- find pricing files in the real repo tree ---
+let pricingFiles: string[] = [];
+let treeError: string | null = null;
+if (record.repo) {
+  const tree = await listRepoTree(env, record);
+  if (tree.ok) pricingFiles = findPricingFiles(tree.files);
+  else treeError = tree.error;
+}
+
+// --- selected file (?file= must be one of the detected files) ---
+const requested = Astro.url.searchParams.get('file') ?? '';
+const selected =
+  requested && isSafeRepoPath(requested) && pricingFiles.includes(requested)
+    ? requested
+    : pricingFiles[0] ?? null;
+
+// --- read + parse the selected file ---
+let parsed: ParsedPricing | null = null;
+let fileError: string | null = null;
+if (selected && record.repo) {
+  const file = await getRepoFile(env, record, selected);
+  if (file.ok) parsed = parsePricingFile(selected, file.file.content);
+  else fileError = file.error;
+}
+const planCount = parsed?.sections.reduce((n, s) => n + s.plans.length, 0) ?? 0;
+---
+
+<SiteDashboardLayout site={site} title="Pricing & plans" activePage="pricing">
+  <Fragment slot="header-actions">
+    {selected && (
+      <a class="btn" href={`/sites/${slug}/edit?path=${encodeURIComponent(selected)}`}>Edit source file</a>
+    )}
+    {!selected && record.repo && !treeError && (
+      <button type="button" class="btn primary" id="pr-create">+ Create pricing file</button>
+    )}
+  </Fragment>
+
+  {!record.repo ? (
+    <section class="panel">
+      <h2>No repo connected</h2>
+      <p class="muted">Pricing data is read from the site's Git repo — connect one in <a href={`/sites/${slug}/settings`}>Settings</a>.</p>
+    </section>
+  ) : treeError ? (
+    <section class="panel"><p class="error">Couldn't read the repo tree: {treeError}</p></section>
+  ) : !selected ? (
+    <section class="panel">
+      <h2>No pricing data in this repo</h2>
+      <p class="muted">
+        Honest empty state — no pricing-shaped files (<code>pricing</code>, <code>plans</code>,
+        <code>tarifs</code>…) were found in <strong>{record.repo.fullName}</strong> on branch
+        <strong> {record.repo.branch}</strong>. No sample plans are shown.
+      </p>
+      <p class="muted">
+        “+ Create pricing file” commits a starter <code>pricing.md</code> through the content API
+        (with a read-only token it fails with an honest 403).
+      </p>
+    </section>
+  ) : (
+    <>
+      {pricingFiles.length > 1 && (
+        <div class="pr-files">
+          {pricingFiles.map((f) => (
+            <a
+              class={`pr-file${f === selected ? ' on' : ''}`}
+              href={`/sites/${slug}/pricing?file=${encodeURIComponent(f)}`}
+            >
+              {f}
+            </a>
+          ))}
+        </div>
+      )}
+
+      <section class="panel strip">
+        <div><b>Source</b> <code>{selected}</code></div>
+        <div class="grow"></div>
+        {parsed && parsed.currencyHints.length > 0 && (
+          <span class="k">Currency seen: <b>{parsed.currencyHints.join(' · ')}</b></span>
+        )}
+        {record.repo && (
+          <a class="k link" href={repoFileUrl(record.repo, selected) ?? record.repo.url} target="_blank" rel="noreferrer">
+            Open in {record.repo.provider === 'github' ? 'GitHub' : 'GitLab'} ↗
+          </a>
+        )}
+      </section>
+
+      {fileError ? (
+        <section class="panel"><p class="error">Couldn't read {selected}: {fileError}</p></section>
+      ) : planCount === 0 ? (
+        <section class="panel">
+          <h2>No plans parsed</h2>
+          <p class="muted">
+            <code>{selected}</code> exists but no pricing tables/plans could be extracted from it
+            (expected markdown tables with a price column, or a JSON plans array). Open it in the
+            <a href={`/sites/${slug}/edit?path=${encodeURIComponent(selected)}`}> editor</a> to see the raw source.
+          </p>
+        </section>
+      ) : (
+        parsed!.sections.map((sec) => (
+          <section class="panel">
+            <h2>
+              {sec.heading ?? 'Plans'}
+              <span class="count">{sec.plans.length} plan{sec.plans.length === 1 ? '' : 's'}</span>
+            </h2>
+            <div class="plans">
+              {sec.plans.map((p) => (
+                <div class={`plan${p.highlighted ? ' hot' : ''}`}>
+                  {p.highlighted && <span class="hot-badge">Most chosen</span>}
+                  <div class="p-name">{p.name}</div>
+                  <div class="p-price">{p.price}</div>
+                  {p.detail && <div class="p-detail">{p.detail}</div>}
+                </div>
+              ))}
+            </div>
+          </section>
+        ))
+      )}
+      <p class="fineprint">
+        All plans above are parsed live from the repo file — edit
+        <a href={`/sites/${slug}/edit?path=${encodeURIComponent(selected)}`}> {selected}</a> and the
+        change lands as a git commit.
+      </p>
+    </>
+  )}
+
+  <dialog class="dialog" id="pr-dialog">
+    <form class="dialog-form" method="dialog">
+      <h2>Create pricing file</h2>
+      <p class="muted">
+        Commits a starter pricing file to <strong>{record.repo?.fullName ?? 'the repo'}</strong> through the
+        content API (read-only token → honest 403).
+      </p>
+      <label>
+        File path
+        <input id="pr-path" type="text" maxlength="200" value="pricing.md" />
+      </label>
+      <p class="form-msg err" id="pr-msg" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="pr-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="pr-go">Commit pricing file</button>
+      </div>
+    </form>
+  </dialog>
+</SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: slug ?? '' }}>
+  (function () {
+    var open = document.getElementById('pr-create');
+    if (!open) return;
+    var dlg = document.getElementById('pr-dialog');
+    var pathEl = document.getElementById('pr-path');
+    var go = document.getElementById('pr-go');
+    var msg = document.getElementById('pr-msg');
+
+    open.addEventListener('click', function () {
+      msg.hidden = true;
+      dlg.showModal();
+      pathEl.focus();
+    });
+    document.getElementById('pr-cancel').addEventListener('click', function () { dlg.close(); });
+    go.addEventListener('click', function () {
+      var path = pathEl.value.trim();
+      if (!path) return;
+      go.disabled = true;
+      msg.hidden = true;
+      var content = '# Pricing\n\n| Plan | Price | Included |\n| --- | --- | --- |\n| Starter | 0 | Fill in your real plans |\n';
+      fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: path, content: content, create: true }),
+      }).then(function (res) { return res.json().catch(function () { return {}; }).then(function (d) { return { res: res, d: d }; }); })
+        .then(function (r) {
+          if (r.res.ok && r.d.ok) {
+            dlg.close();
+            window.location.reload();
+          } else {
+            msg.textContent = r.d.error || ('Commit failed (HTTP ' + r.res.status + ').');
+            msg.hidden = false;
+            go.disabled = false;
+          }
+        })
+        .catch(function (e) {
+          msg.textContent = 'Commit failed: ' + e.message;
+          msg.hidden = false;
+          go.disabled = false;
+        });
+    });
+  })();
+</script>
+
+<style>
+  .panel {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); padding: 18px 20px; margin-bottom: 18px;
+  }
+  .panel h2 {
+    font-size: 14px; font-weight: 700; margin: 0 0 12px;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  }
+  .panel h2 .count { color: var(--ax-text-3); font-size: 12.5px; font-weight: 400; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .muted a { color: var(--ax-info, #0074e2); }
+  .muted code, .fineprint code, .strip code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+  }
+  .error {
+    color: #b3261e; background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25); border-radius: 8px;
+    padding: 10px 12px; font-size: 13.5px;
+  }
+
+  .pr-files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .pr-file {
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ax-text-2);
+    border: 1px solid var(--ax-border); border-radius: 6px; padding: 4px 9px; background: var(--ax-surface);
+  }
+  .pr-file.on { color: var(--ax-text); font-weight: 600; box-shadow: 0 0 0 1px var(--ax-border); background: var(--ax-bg); }
+
+  .strip { display: flex; align-items: center; gap: 12px; font-size: 13.5px; }
+  .strip b { font-weight: 600; }
+  .strip .grow { flex: 1; }
+  .strip .k { color: var(--ax-text-2); font-size: 12.5px; }
+  .strip .link { color: var(--ax-info, #0074e2); }
+
+  .plans { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+  .plan {
+    position: relative; border: 1px solid var(--ax-border); border-radius: 10px;
+    padding: 14px 16px; background: var(--ax-bg);
+  }
+  .plan.hot { border: 2px solid #b0895e; }
+  .hot-badge {
+    position: absolute; top: -9px; right: 10px; font-size: 10.5px; font-weight: 700;
+    background: #b0895e; color: #fff; border-radius: 10px; padding: 1px 8px;
+  }
+  .p-name { font-weight: 600; font-size: 13.5px; }
+  .p-price { font-size: 17px; font-weight: 700; margin: 6px 0; letter-spacing: -.01em; }
+  .p-detail { font-size: 12.5px; color: var(--ax-text-2); line-height: 1.5; }
+
+  .fineprint { font-size: 12.5px; color: var(--ax-text-3); }
+  .fineprint a { color: var(--ax-info, #0074e2); }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text); width: min(92vw, 440px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .dialog-form input {
+    padding: 8px 11px; border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 13.5px;
+  }
+  .form-msg { font-size: 13px; margin: 0; }
+  .form-msg.err { color: var(--ax-error, #c9303a); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+</style>

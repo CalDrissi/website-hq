@@ -1,0 +1,554 @@
+---
+/**
+ * Per-site Leads — route /sites/[site]/leads.
+ *
+ * Mirrors later/site-leads.mockup.html (status tabs, search/filter, table +
+ * detail panel, CSV export) on REAL data only: every row was POSTed by a real
+ * client to the public ingest endpoint POST /api/public/<slug>/lead (gated by
+ * the per-site ingest secret from Settings → Integrations). The empty state
+ * explains exactly how to wire the site — endpoint URL + a copy-paste fetch
+ * snippet. Status workflow new → contacted → closed via PATCH; delete with
+ * confirm. No mock data anywhere.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { listLeads, getIngestSecret } from '../../../lib/capture';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+const leads = await listLeads(env.DATA, slug ?? '');
+const secretConfigured = Boolean(await getIngestSecret(env.DATA, slug ?? ''));
+
+const counts = {
+  all: leads.length,
+  new: leads.filter((l) => l.status === 'new').length,
+  contacted: leads.filter((l) => l.status === 'contacted').length,
+  closed: leads.filter((l) => l.status === 'closed').length,
+};
+const sources = [...new Set(leads.map((l) => l.source).filter(Boolean))] as string[];
+
+const ingestUrl = `${Astro.url.origin}/api/public/${slug}/lead`;
+const snippet = `fetch('${ingestUrl}', {
+  method: 'POST',
+  headers: {
+    'content-type': 'application/json',
+    'x-ingest-secret': '<YOUR_INGEST_SECRET>',
+  },
+  body: JSON.stringify({
+    name: form.name,        // required
+    email: form.email,      // required
+    message: form.message,  // optional
+    source: 'contact form', // optional
+    page: location.pathname // optional
+  }),
+});`;
+---
+
+<SiteDashboardLayout site={site} title="Leads" activePage="leads">
+  <Fragment slot="header-actions">
+    {leads.length > 0 && (
+      <a class="btn" href={`/api/sites/${slug}/leads?format=csv`} download>Export CSV</a>
+    )}
+  </Fragment>
+
+  {!secretConfigured && leads.length > 0 && (
+    <section class="panel warn-banner">
+      Ingest is currently <strong>disabled</strong> (no ingest secret) — new submissions get 401.
+      Generate a secret in <a href={`/sites/${slug}/settings`}>Settings → Integrations</a>.
+    </section>
+  )}
+
+  {leads.length === 0 ? (
+    <section class="panel">
+      <h2>No leads yet</h2>
+      <p class="muted">
+        Nothing captured so far — this screen fills up when <strong>{record.name}</strong> posts
+        form submissions to this HQ's public ingest endpoint. True empty state: no sample rows.
+      </p>
+      <h3 class="wire-h">Wire the site in 3 steps</h3>
+      <ol class="wire">
+        <li>
+          {secretConfigured ? (
+            <span>Ingest secret is configured ✓ — rotate or view its masked value in <a href={`/sites/${slug}/settings`}>Settings → Integrations</a>.</span>
+          ) : (
+            <span>Generate the site's ingest secret in <a href={`/sites/${slug}/settings`}>Settings → Integrations</a> (shown once, keep it in the site's env).</span>
+          )}
+        </li>
+        <li>POST form submissions to <code class="endpoint">{ingestUrl}</code></li>
+        <li>Send the secret in the <code>x-ingest-secret</code> header. Fields: <code>name</code>, <code>email</code> (required), <code>message</code>, <code>source</code>, <code>page</code> (optional).</li>
+      </ol>
+      <div class="snippet-head">
+        <span>Copy-paste snippet for the site's form handler</span>
+        <button type="button" class="btn sm" id="copy-snippet">Copy</button>
+      </div>
+      <pre class="snippet" id="snippet-pre">{snippet}</pre>
+      <p class="muted fineprint">
+        CORS allows only {record.url ? <code>{record.url}</code> : 'the site’s production origin (set the production URL in Settings)'} for browser calls; server-side calls work from anywhere with the secret.
+        Rate limit: 20 submissions/hour per IP. Wrong secret → 401 · bad payload → 400 · unknown site → 404.
+      </p>
+    </section>
+  ) : (
+    <div
+      id="leads-app"
+      data-slug={slug}
+      data-leads={JSON.stringify(leads)}
+    >
+      <div class="ld-bar">
+        <div class="tabs" id="ld-tabs">
+          <button type="button" class="tab on" data-tab="all">All <b>{counts.all}</b></button>
+          <button type="button" class="tab" data-tab="new">New <b>{counts.new}</b></button>
+          <button type="button" class="tab" data-tab="contacted">Contacted <span class="c">{counts.contacted}</span></button>
+          <button type="button" class="tab" data-tab="closed">Closed <span class="c">{counts.closed}</span></button>
+        </div>
+        <input class="ld-search" id="ld-search" type="search" placeholder="Search name, email, message…" />
+        <select class="ld-sel" id="ld-source">
+          <option value="">All sources</option>
+          {sources.map((s) => <option value={s}>{s}</option>)}
+        </select>
+      </div>
+
+      <div class="ld-wrap">
+        <div class="ld-table panel-flush">
+          <table>
+            <thead>
+              <tr>
+                <th class="w-name">Name</th>
+                <th class="w-src">Source</th>
+                <th>Message</th>
+                <th class="w-time">Received</th>
+                <th class="w-st">Status</th>
+              </tr>
+            </thead>
+            <tbody id="ld-rows"></tbody>
+          </table>
+          <div class="ld-foot" id="ld-foot"></div>
+        </div>
+
+        <aside class="ld-detail panel-flush" id="ld-detail" hidden></aside>
+      </div>
+      <p class="action-msg" id="ld-msg" role="status" hidden></p>
+    </div>
+  )}
+
+  <dialog class="dialog" id="ld-del-dialog">
+    <form class="dialog-form" method="dialog">
+      <h2>Delete this lead?</h2>
+      <p class="muted">Permanently removes <strong id="ld-del-name"></strong> from this site's leads. This cannot be undone.</p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="ld-del-cancel">Cancel</button>
+        <button type="button" class="btn danger-btn" id="ld-del-go">Delete lead</button>
+      </div>
+    </form>
+  </dialog>
+</SiteDashboardLayout>
+
+<script is:inline>
+  (function () {
+    // Empty-state snippet copy button.
+    var copyBtn = document.getElementById('copy-snippet');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var pre = document.getElementById('snippet-pre');
+        navigator.clipboard.writeText(pre ? pre.textContent : '').then(function () {
+          copyBtn.textContent = 'Copied ✓';
+          setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
+        });
+      });
+    }
+
+    var app = document.getElementById('leads-app');
+    if (!app) return;
+    var slug = app.dataset.slug;
+    var leads = [];
+    try { leads = JSON.parse(app.dataset.leads || '[]'); } catch (e) { leads = []; }
+
+    var state = { tab: 'all', q: '', source: '', selected: leads.length ? leads[0].id : null };
+
+    var rowsEl = document.getElementById('ld-rows');
+    var footEl = document.getElementById('ld-foot');
+    var detailEl = document.getElementById('ld-detail');
+    var msgEl = document.getElementById('ld-msg');
+
+    function el(tag, cls, text) {
+      var n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = text; // textContent = XSS-safe
+      return n;
+    }
+    function initials(name) {
+      var parts = String(name).trim().split(/\s+/);
+      return ((parts[0] || ' ')[0] + (parts[1] ? parts[1][0] : '')).toUpperCase();
+    }
+    function avColor(name) {
+      var h = 0;
+      for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+      return 'hsl(' + (h % 360) + ' 45% 45%)';
+    }
+    function relTime(iso) {
+      var ms = Date.now() - new Date(iso).getTime();
+      if (!isFinite(ms)) return iso;
+      var m = Math.round(ms / 60000);
+      if (m < 1) return 'just now';
+      if (m < 60) return m + ' min ago';
+      var h = Math.round(m / 60);
+      if (h < 24) return h + ' h ago';
+      return Math.round(h / 24) + ' d ago';
+    }
+    function pill(status) {
+      var map = { new: ['new', 'New'], contacted: ['ct', 'Contacted'], closed: ['lost', 'Closed'] };
+      var d = map[status] || ['lost', status];
+      return el('span', 'pill ' + d[0], d[1]);
+    }
+    function showMsg(text, isErr) {
+      msgEl.textContent = text;
+      msgEl.classList.toggle('is-err', Boolean(isErr));
+      msgEl.hidden = false;
+      setTimeout(function () { msgEl.hidden = true; }, 5000);
+    }
+
+    function filtered() {
+      return leads.filter(function (l) {
+        if (state.tab !== 'all' && l.status !== state.tab) return false;
+        if (state.source && l.source !== state.source) return false;
+        if (state.q) {
+          var q = state.q.toLowerCase();
+          var hay = (l.name + ' ' + l.email + ' ' + (l.message || '') + ' ' + (l.source || '')).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderRows() {
+      var list = filtered();
+      rowsEl.textContent = '';
+      if (list.length === 0) {
+        var tr0 = el('tr');
+        var td0 = el('td', 'ld-none', 'No leads match this filter.');
+        td0.colSpan = 5;
+        tr0.appendChild(td0);
+        rowsEl.appendChild(tr0);
+      }
+      list.forEach(function (l) {
+        var tr = el('tr', l.id === state.selected ? 'sel' : '');
+        tr.tabIndex = 0;
+        var tdWho = el('td');
+        var who = el('div', 'ld-who');
+        var av = el('div', 'ld-av', initials(l.name));
+        av.style.background = avColor(l.name);
+        var nm = el('div');
+        nm.appendChild(el('div', 'nm', l.name));
+        nm.appendChild(el('div', 'ld-email', l.email));
+        who.appendChild(av); who.appendChild(nm);
+        tdWho.appendChild(who);
+        tr.appendChild(tdWho);
+        tr.appendChild(el('td', 'ld-dim', l.source || '—'));
+        tr.appendChild(el('td', 'ld-msg-c', l.message || '—'));
+        tr.appendChild(el('td', 'ld-time', relTime(l.createdAt)));
+        var tdSt = el('td');
+        tdSt.appendChild(pill(l.status));
+        tr.appendChild(tdSt);
+        tr.addEventListener('click', function () { select(l.id); });
+        tr.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') select(l.id); });
+        rowsEl.appendChild(tr);
+      });
+      footEl.textContent = list.length + ' of ' + leads.length + ' lead' + (leads.length === 1 ? '' : 's');
+      // Keep tab counts live after status changes / deletes.
+      document.querySelectorAll('#ld-tabs .tab').forEach(function (t) {
+        var tab = t.dataset.tab;
+        var n = tab === 'all'
+          ? leads.length
+          : leads.filter(function (l) { return l.status === tab; }).length;
+        var countEl = t.querySelector('b, .c');
+        if (countEl) countEl.textContent = String(n);
+      });
+    }
+
+    function renderDetail() {
+      var l = leads.find(function (x) { return x.id === state.selected; });
+      if (!l) { detailEl.hidden = true; return; }
+      detailEl.hidden = false;
+      detailEl.textContent = '';
+
+      var hd = el('div', 'hd');
+      var av = el('div', 'ld-av big', initials(l.name));
+      av.style.background = avColor(l.name);
+      hd.appendChild(av);
+      var hh = el('div');
+      hh.appendChild(el('div', 'n', l.name));
+      hh.appendChild(el('div', 'm', (l.source || 'lead') + ' · ' + relTime(l.createdAt)));
+      hd.appendChild(hh);
+      hd.appendChild(pill(l.status));
+      detailEl.appendChild(hd);
+
+      var sec1 = el('div', 'ld-sec');
+      sec1.appendChild(el('h3', null, 'Contact'));
+      var kv = el('div', 'ld-kv');
+      function kvRow(k, v, isLink) {
+        kv.appendChild(el('span', 'k', k));
+        if (isLink) {
+          var a = el('a', 'v', v); a.href = 'mailto:' + v; kv.appendChild(a);
+        } else {
+          kv.appendChild(el('span', 'v', v));
+        }
+      }
+      kvRow('Email', l.email, true);
+      if (l.source) kvRow('Source', l.source);
+      if (l.page) kvRow('Page', l.page);
+      kvRow('Received', new Date(l.createdAt).toLocaleString());
+      if (l.statusChangedAt) kvRow('Status changed', new Date(l.statusChangedAt).toLocaleString());
+      sec1.appendChild(kv);
+      detailEl.appendChild(sec1);
+
+      var sec2 = el('div', 'ld-sec');
+      sec2.appendChild(el('h3', null, 'Message'));
+      sec2.appendChild(el('div', 'ld-quote', l.message || 'No message.'));
+      detailEl.appendChild(sec2);
+
+      var secA = el('div', 'ld-sec acts');
+      function actBtn(label, cls, fn) {
+        var b = el('button', 'btn ' + (cls || ''), label);
+        b.type = 'button';
+        b.addEventListener('click', fn);
+        secA.appendChild(b);
+      }
+      if (l.status === 'new') actBtn('Mark contacted', 'primary', function () { patchStatus(l, 'contacted'); });
+      if (l.status === 'contacted') actBtn('Close lead', 'primary', function () { patchStatus(l, 'closed'); });
+      if (l.status === 'closed') actBtn('Reopen as new', '', function () { patchStatus(l, 'new'); });
+      if (l.status === 'new') actBtn('Close', '', function () { patchStatus(l, 'closed'); });
+      actBtn('Delete…', 'danger-btn', function () { openDelete(l); });
+      detailEl.appendChild(secA);
+    }
+
+    function select(id) {
+      state.selected = id;
+      renderRows();
+      renderDetail();
+    }
+    function render() { renderRows(); renderDetail(); }
+
+    function patchStatus(l, status) {
+      fetch('/api/sites/' + encodeURIComponent(slug) + '/leads', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: l.id, status: status }),
+      }).then(function (res) { return res.json().then(function (d) { return { res: res, d: d }; }); })
+        .then(function (r) {
+          if (r.res.ok && r.d.ok) {
+            l.status = status;
+            l.statusChangedAt = new Date().toISOString();
+            render();
+            showMsg('Lead marked ' + status + ' ✓');
+          } else {
+            showMsg(r.d.error || ('Update failed (HTTP ' + r.res.status + ')'), true);
+          }
+        })
+        .catch(function (e) { showMsg('Update failed: ' + e.message, true); });
+    }
+
+    // Delete w/ confirm dialog.
+    var dlg = document.getElementById('ld-del-dialog');
+    var pendingDelete = null;
+    function openDelete(l) {
+      pendingDelete = l;
+      document.getElementById('ld-del-name').textContent = l.name + ' <' + l.email + '>';
+      dlg.showModal();
+    }
+    document.getElementById('ld-del-cancel').addEventListener('click', function () { dlg.close(); });
+    document.getElementById('ld-del-go').addEventListener('click', function () {
+      if (!pendingDelete) return;
+      var l = pendingDelete;
+      fetch('/api/sites/' + encodeURIComponent(slug) + '/leads', {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: l.id }),
+      }).then(function (res) { return res.json().then(function (d) { return { res: res, d: d }; }); })
+        .then(function (r) {
+          dlg.close();
+          if (r.res.ok && r.d.ok) {
+            leads = leads.filter(function (x) { return x.id !== l.id; });
+            if (state.selected === l.id) state.selected = leads.length ? leads[0].id : null;
+            if (leads.length === 0) { window.location.reload(); return; }
+            render();
+            showMsg('Lead deleted ✓');
+          } else {
+            showMsg(r.d.error || ('Delete failed (HTTP ' + r.res.status + ')'), true);
+          }
+        })
+        .catch(function (e) { dlg.close(); showMsg('Delete failed: ' + e.message, true); });
+    });
+
+    // Tabs / search / source filter.
+    document.querySelectorAll('#ld-tabs .tab').forEach(function (t) {
+      t.addEventListener('click', function () {
+        document.querySelectorAll('#ld-tabs .tab').forEach(function (x) { x.classList.remove('on'); });
+        t.classList.add('on');
+        state.tab = t.dataset.tab;
+        render();
+      });
+    });
+    document.getElementById('ld-search').addEventListener('input', function (ev) {
+      state.q = ev.target.value.trim();
+      renderRows();
+    });
+    document.getElementById('ld-source').addEventListener('change', function (ev) {
+      state.source = ev.target.value;
+      renderRows();
+    });
+
+    render();
+  })();
+</script>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .panel h2 { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .fineprint { font-size: 12.5px; color: var(--ax-text-3); margin-top: 12px; }
+  .warn-banner {
+    background: #fff5d1; border-color: #f1dc8a; color: #6b5000; font-size: 13.5px;
+  }
+  .warn-banner a { color: #0074e2; }
+
+  .wire-h { font-size: 13.5px; font-weight: 700; margin: 14px 0 6px; }
+  .wire { margin: 0 0 14px 18px; padding: 0; font-size: 13.5px; color: var(--ax-text-2); line-height: 1.8; }
+  .wire a { color: var(--ax-info, #0074e2); }
+  .wire code, .endpoint {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    background: var(--ax-bg); border: 1px solid var(--ax-border); border-radius: 4px; padding: 1px 5px;
+  }
+  .snippet-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12.5px; color: var(--ax-text-3); margin-bottom: 6px;
+  }
+  .snippet {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    background: #0f1419; color: #e6edf3; border-radius: 8px; padding: 14px 16px;
+    overflow-x: auto; line-height: 1.6; margin: 0;
+  }
+
+  .ld-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .tabs { display: flex; gap: 4px; }
+  .tab {
+    padding: 4px 10px; border-radius: 6px; color: var(--ax-text-2); font: inherit;
+    font-size: 13px; cursor: pointer; background: transparent; border: 0;
+  }
+  .tab.on { background: var(--ax-surface); color: var(--ax-text); font-weight: 600; box-shadow: 0 0 0 1px var(--ax-border); }
+  .tab b { font-weight: 600; color: var(--ax-info, #0074e2); margin-left: 3px; }
+  .tab .c { color: var(--ax-text-3); margin-left: 3px; }
+  .ld-search {
+    margin-left: auto; font: inherit; font-size: 13px; border: 1px solid var(--ax-border);
+    border-radius: 7px; padding: 6px 10px; width: 220px; background: var(--ax-surface);
+  }
+  .ld-sel {
+    font: inherit; font-size: 13px; border: 1px solid var(--ax-border); border-radius: 7px;
+    padding: 6px 8px; background: var(--ax-surface); color: var(--ax-text-2);
+  }
+
+  .ld-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
+  .panel-flush {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); overflow: hidden;
+  }
+  .ld-table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .ld-table :global(th) {
+    text-align: left; font-size: 12px; font-weight: 500; color: var(--ax-text-3);
+    padding: 10px 12px; border-bottom: 1px solid var(--ax-border); background: var(--ax-bg);
+  }
+  .w-name { width: 30%; } .w-src { width: 14%; } .w-time { width: 13%; } .w-st { width: 13%; }
+  .ld-table :global(td) {
+    padding: 11px 12px; border-bottom: 1px solid #f0f0f0; font-size: 13px; vertical-align: middle;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .ld-table :global(tr) { cursor: pointer; }
+  .ld-table :global(tr:last-child td) { border-bottom: 0; }
+  .ld-table :global(tr.sel td) { background: #f3f7fe; }
+  .ld-table :global(tr.sel td:first-child) { box-shadow: inset 2px 0 0 var(--ax-info, #0074e2); }
+  .ld-table :global(td.ld-none) { color: var(--ax-text-3); cursor: default; }
+  .ld-table :global(.ld-who) { display: flex; align-items: center; gap: 10px; }
+  .ld-table :global(.ld-who > div) { overflow: hidden; }
+  :global(.ld-av) {
+    width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 11px; font-weight: 600; color: #fff; flex: none;
+  }
+  :global(.ld-av.big) { width: 40px; height: 40px; font-size: 14px; }
+  .ld-table :global(.nm) { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+  .ld-table :global(.ld-email) { color: var(--ax-text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .ld-table :global(.ld-msg-c), .ld-table :global(.ld-dim) { color: var(--ax-text-2); }
+  .ld-table :global(.ld-time) { color: var(--ax-text-3); font-size: 12.5px; }
+  .ld-foot {
+    padding: 10px 14px; font-size: 12.5px; color: var(--ax-text-3); border-top: 1px solid var(--ax-border);
+  }
+
+  :global(.pill) {
+    font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 12px; white-space: nowrap;
+  }
+  :global(.pill.new) { background: #fbe5e6; color: #c9303a; }
+  :global(.pill.ct) { background: #fff5d1; color: #6b5000; }
+  :global(.pill.lost) { background: #f1f5f9; color: #64748b; }
+
+  .ld-detail :global(.hd) { padding: 18px; border-bottom: 1px solid #f0f0f0; display: flex; gap: 12px; align-items: center; }
+  .ld-detail :global(.hd > div:nth-child(2)) { flex: 1; min-width: 0; }
+  .ld-detail :global(.hd .n) { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; }
+  .ld-detail :global(.hd .m) { color: var(--ax-text-3); font-size: 12.5px; margin-top: 2px; }
+  .ld-detail :global(.ld-sec) { padding: 14px 18px; border-bottom: 1px solid #f0f0f0; }
+  .ld-detail :global(.ld-sec:last-child) { border-bottom: 0; }
+  .ld-detail :global(h3) {
+    font-size: 11px; font-weight: 600; color: var(--ax-text-3); text-transform: uppercase;
+    letter-spacing: .05em; margin: 0 0 8px;
+  }
+  .ld-detail :global(.ld-kv) {
+    display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px;
+  }
+  .ld-detail :global(.ld-kv .k) { color: var(--ax-text-3); }
+  .ld-detail :global(.ld-kv .v) { color: var(--ax-text); word-break: break-word; }
+  .ld-detail :global(a.v) { color: var(--ax-info, #0074e2); }
+  .ld-detail :global(.ld-quote) {
+    font-size: 13.5px; line-height: 1.6; color: var(--ax-text-2);
+    background: var(--ax-bg); border-radius: 8px; padding: 10px 12px; word-break: break-word;
+  }
+  .ld-detail :global(.acts) { display: flex; flex-wrap: wrap; gap: 8px; }
+
+  :global(.danger-btn) {
+    color: #c9303a; border-color: rgba(201, 48, 58, .4);
+  }
+  :global(.danger-btn:hover) { background: rgba(201, 48, 58, .06); }
+
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 10px 0 0; }
+  .action-msg.is-err { color: var(--ax-error, #c9303a); }
+
+  .btn.sm { min-height: 28px; padding: 3px 11px; font-size: 12.5px; }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text); width: min(92vw, 440px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+</style>

@@ -1,0 +1,437 @@
+---
+/**
+ * Per-site Markets & languages — route /sites/[site]/markets.
+ *
+ * Mirrors later/site-markets.mockup.html on REAL data from two sources:
+ *   1. The connected repo tree — detected locale layouts (src/pages/<code>/,
+ *      content/markets/<code>.*, locales/<code>.*, i18n config) with per-locale
+ *      page counts when derivable (src/lib/markets.ts).
+ *   2. The LIVE production site — homepage hreflang alternates, <html lang>,
+ *      the "/" redirect target (de-facto default market), and HEAD probes of
+ *      locale paths (/fr, /en, …).
+ * Rows render only what is really there; honest empty state when neither
+ * source shows locales. "Add market" is a real commit path through the
+ * content API — with today's read-only token it 403s with the exact message.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { listRepoTree } from '../../../lib/sitemap-data';
+import {
+  detectRepoLocales,
+  hasI18nConfig,
+  auditLiveMarkets,
+  type RepoLocale,
+  type LiveMarketAudit,
+} from '../../../lib/markets';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+// --- repo locale detection ---
+let repoLocales: RepoLocale[] = [];
+let i18nEvidence: string | null = null;
+let repoError: string | null = null;
+let repoFiles: string[] = [];
+if (record.repo) {
+  const tree = await listRepoTree(env, record);
+  if (tree.ok) {
+    repoFiles = tree.files;
+    repoLocales = detectRepoLocales(tree.files);
+    i18nEvidence = hasI18nConfig(tree.files);
+  } else {
+    repoError = tree.error;
+  }
+}
+
+// --- live site audit ---
+const live: LiveMarketAudit | null = record.url ? await auditLiveMarkets(record.url) : null;
+
+// --- merged rows: one per locale code, with repo + live evidence ---
+interface MarketRow {
+  code: string;
+  path: string | null;
+  httpStatus: number | null;
+  inHreflang: boolean;
+  isDefault: boolean;
+  repoEvidence?: string;
+  pageCount?: number;
+}
+const rows = new Map<string, MarketRow>();
+const defaultPath = live?.rootRedirectsTo ?? null;
+for (const l of live?.locales ?? []) {
+  const code = l.lang.toLowerCase();
+  rows.set(code, {
+    code,
+    path: l.path,
+    httpStatus: l.httpStatus,
+    inHreflang: l.inHreflang,
+    isDefault: defaultPath !== null && l.path.replace(/\/+$/, '') === defaultPath.replace(/\/+$/, ''),
+  });
+}
+for (const r of repoLocales) {
+  const existing = rows.get(r.code);
+  if (existing) {
+    existing.repoEvidence = r.evidence;
+    if (r.pageCount) existing.pageCount = r.pageCount;
+  } else {
+    rows.set(r.code, {
+      code: r.code,
+      path: null,
+      httpStatus: null,
+      inHreflang: false,
+      isDefault: false,
+      repoEvidence: r.evidence,
+      ...(r.pageCount ? { pageCount: r.pageCount } : {}),
+    });
+  }
+}
+const marketRows = [...rows.values()].sort((a, b) =>
+  a.isDefault === b.isDefault ? a.code.localeCompare(b.code) : a.isDefault ? -1 : 1,
+);
+
+const langName = (code: string) => {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+
+// Suggested path for the "Add market" commit, derived from the real layout.
+const suggestedAddPath = (code: string) => {
+  if (repoFiles.some((f) => f.startsWith('src/pages/'))) return `src/pages/${code}/index.md`;
+  if (repoFiles.some((f) => f.startsWith('pages/'))) return `pages/${code}.md`;
+  return `content/markets/${code}.md`;
+};
+const liveHost = record.url ? record.url.replace(/^https?:\/\//, '').replace(/\/+$/, '') : '';
+---
+
+<SiteDashboardLayout site={site} title="Markets & languages" activePage="markets">
+  <Fragment slot="header-actions">
+    <span class="src-note">Repo tree + live probe of {liveHost || 'the production site'}</span>
+    <button type="button" class="btn primary" id="add-market">+ Add market</button>
+  </Fragment>
+
+  {repoError && (
+    <section class="panel"><p class="error">Repo locale detection failed: {repoError}</p></section>
+  )}
+  {live?.error && (
+    <section class="panel"><p class="error">Live site probe failed: {live.error}</p></section>
+  )}
+  {!record.url && (
+    <section class="panel">
+      <p class="muted">No production URL set — live locale probing (hreflang, /fr, /en…) needs one. Add it in <a href={`/sites/${slug}/settings`}>Settings</a>.</p>
+    </section>
+  )}
+
+  {live?.fetched && (
+    <div class="strip-row">
+      <section class="panel strip">
+        <span class={`dot ${defaultPath ? 'g' : 'a'}`}></span>
+        <div><b>Default market</b></div>
+        <div class="grow"></div>
+        <span class="k">
+          {defaultPath
+            ? `/ redirects to ${defaultPath}`
+            : `/ serves directly${live.htmlLang ? ` (lang="${live.htmlLang}")` : ''} — no locale redirect`}
+        </span>
+      </section>
+      <section class="panel strip">
+        <span class={`dot ${live.hreflang.length > 0 ? (live.hasXDefault ? 'g' : 'a') : 'r'}`}></span>
+        <div><b>Hreflang on homepage</b></div>
+        <div class="grow"></div>
+        <span class="k">
+          {live.hreflang.length === 0
+            ? 'no hreflang alternates found'
+            : `${live.hreflang.length} alternates${live.hasXDefault ? ' incl. x-default ✓' : ' — x-default missing'}`}
+        </span>
+      </section>
+    </div>
+  )}
+
+  {marketRows.length === 0 ? (
+    <section class="panel">
+      <h2>No markets detected</h2>
+      <p class="muted">
+        Neither source shows a locale structure — honest empty state:
+      </p>
+      <ul class="src-list">
+        <li>
+          <strong>Repo</strong> — {!record.repo
+            ? 'no repo connected.'
+            : repoError
+              ? 'tree unreadable (see error above).'
+              : `no locale dirs/files found in ${record.repo.fullName} (looked for src/pages/<code>/, content/markets/, locales/, i18n config).`}
+        </li>
+        <li>
+          <strong>Live site</strong> — {!record.url
+            ? 'no production URL set.'
+            : live?.error
+              ? 'probe failed (see error above).'
+              : 'no hreflang alternates and no /xx locale paths responded.'}
+        </li>
+      </ul>
+      <p class="muted">Use “+ Add market” to commit the first locale file to the repo.</p>
+    </section>
+  ) : (
+    <div class="mk-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Market</th>
+            <th>Path</th>
+            <th>Hreflang</th>
+            <th>Repo evidence</th>
+            <th>Pages</th>
+            <th>Live status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {marketRows.map((m) => (
+            <tr>
+              <td>
+                <div class="mk-id">
+                  <span class="mk-code">{m.code.toUpperCase()}</span>
+                  <div>
+                    <div class="mk-name">
+                      {langName(m.code)}
+                      {m.isDefault && <span class="mk-def">Default</span>}
+                    </div>
+                    <div class="m">{m.code}</div>
+                  </div>
+                </div>
+              </td>
+              <td class="mk-path">
+                {m.path ? (
+                  record.url ? <a href={`${record.url.replace(/\/+$/, '')}${m.path}`} target="_blank" rel="noreferrer">{m.path} ↗</a> : m.path
+                ) : (
+                  <span class="mk-dim">not live</span>
+                )}
+              </td>
+              <td>
+                {m.path === null ? (
+                  <span class="mk-dim">—</span>
+                ) : m.inHreflang ? (
+                  <span class="mk-ok"><span class="dot g"></span>OK</span>
+                ) : (
+                  <span class="mk-ok warn"><span class="dot a"></span>missing</span>
+                )}
+              </td>
+              <td class="mk-ev">
+                {m.repoEvidence ? <code>{m.repoEvidence}</code> : <span class="mk-dim">none found</span>}
+              </td>
+              <td class="mk-m">{m.pageCount ?? '—'}</td>
+              <td>
+                {m.httpStatus === null ? (
+                  <span class="pill off">not probed</span>
+                ) : m.httpStatus >= 200 && m.httpStatus < 300 ? (
+                  <span class="pill pub">Live · {m.httpStatus}</span>
+                ) : m.httpStatus >= 300 && m.httpStatus < 400 ? (
+                  <span class="pill sched">Redirect · {m.httpStatus}</span>
+                ) : (
+                  <span class="pill err">{m.httpStatus === 0 ? 'unreachable' : `HTTP ${m.httpStatus}`}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+
+  {i18nEvidence && (
+    <p class="fineprint">i18n config evidence in repo: <code>{i18nEvidence}</code></p>
+  )}
+
+  <dialog class="dialog" id="mk-dialog">
+    <form class="dialog-form" method="dialog">
+      <h2>Add market</h2>
+      <p class="muted">
+        Commits a new locale file to <strong>{record.repo?.fullName ?? 'the connected repo'}</strong> through
+        the content API. With a read-only token this fails with an honest 403.
+      </p>
+      <label>
+        Locale code
+        <input id="mk-code" type="text" maxlength="5" placeholder="de" autocomplete="off" />
+      </label>
+      <label>
+        File to create
+        <input id="mk-path" type="text" maxlength="200" placeholder="src/pages/de/index.md" />
+        <span class="hint">Derived from the repo's real layout — adjust to match your site's i18n setup.</span>
+      </label>
+      <p class="form-msg err" id="mk-msg" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="mk-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="mk-go" disabled>Commit locale file</button>
+      </div>
+    </form>
+  </dialog>
+</SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: slug ?? '', pathTemplates: { srcPages: repoFiles.some((f) => f.startsWith('src/pages/')), pagesDir: repoFiles.some((f) => f.startsWith('pages/')) } }}>
+  (function () {
+    var dlg = document.getElementById('mk-dialog');
+    var codeEl = document.getElementById('mk-code');
+    var pathEl = document.getElementById('mk-path');
+    var go = document.getElementById('mk-go');
+    var msg = document.getElementById('mk-msg');
+
+    function suggested(code) {
+      if (pathTemplates.srcPages) return 'src/pages/' + code + '/index.md';
+      if (pathTemplates.pagesDir) return 'pages/' + code + '.md';
+      return 'content/markets/' + code + '.md';
+    }
+
+    document.getElementById('add-market').addEventListener('click', function () {
+      codeEl.value = '';
+      pathEl.value = '';
+      msg.hidden = true;
+      go.disabled = true;
+      dlg.showModal();
+      codeEl.focus();
+    });
+    document.getElementById('mk-cancel').addEventListener('click', function () { dlg.close(); });
+
+    codeEl.addEventListener('input', function () {
+      var code = codeEl.value.trim().toLowerCase();
+      if (/^[a-z]{2}(-[a-z]{2})?$/.test(code)) {
+        pathEl.value = suggested(code);
+        go.disabled = false;
+      } else {
+        go.disabled = true;
+      }
+    });
+    pathEl.addEventListener('input', function () {
+      go.disabled = !(pathEl.value.trim() && /^[a-z]{2}(-[a-z]{2})?$/.test(codeEl.value.trim().toLowerCase()));
+    });
+
+    go.addEventListener('click', function () {
+      var code = codeEl.value.trim().toLowerCase();
+      var path = pathEl.value.trim();
+      go.disabled = true;
+      msg.hidden = true;
+      var content = '---\ntitle: ' + code.toUpperCase() + ' market\nlang: ' + code + '\ndraft: true\n---\n\n<!-- New ' + code + ' locale created from Website HQ — translate and publish. -->\n';
+      fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: path, content: content, create: true }),
+      }).then(function (res) { return res.json().catch(function () { return {}; }).then(function (d) { return { res: res, d: d }; }); })
+        .then(function (r) {
+          if (r.res.ok && r.d.ok) {
+            dlg.close();
+            window.location.reload();
+          } else {
+            msg.textContent = r.d.error || ('Commit failed (HTTP ' + r.res.status + ').');
+            msg.hidden = false;
+            go.disabled = false;
+          }
+        })
+        .catch(function (e) {
+          msg.textContent = 'Commit failed: ' + e.message;
+          msg.hidden = false;
+          go.disabled = false;
+        });
+    });
+  })();
+</script>
+
+<style>
+  .src-note { color: var(--ax-text-3); font-size: 12.5px; }
+  .panel {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); padding: 18px 20px; margin-bottom: 18px;
+  }
+  .panel h2 { font-size: 15px; font-weight: 700; margin: 0 0 10px; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted a { color: var(--ax-info, #0074e2); }
+  .error {
+    color: #b3261e; background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25); border-radius: 8px;
+    padding: 10px 12px; font-size: 13.5px;
+  }
+  .src-list { margin: 8px 0 12px 18px; padding: 0; font-size: 13.5px; color: var(--ax-text-2); line-height: 1.8; }
+
+  .strip-row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+  .strip { display: flex; align-items: center; gap: 12px; margin-bottom: 0; font-size: 13.5px; }
+  .strip b { font-weight: 600; }
+  .strip .grow { flex: 1; }
+  .strip .k { color: var(--ax-text-2); font-size: 12.5px; }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+  .dot.g { background: #198100; } .dot.a { background: #e6b400; } .dot.r { background: #c9303a; }
+
+  .mk-table {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); overflow: hidden; margin-bottom: 14px;
+  }
+  .mk-table table { width: 100%; border-collapse: collapse; }
+  .mk-table th {
+    text-align: left; font-size: 12px; font-weight: 500; color: var(--ax-text-3);
+    padding: 10px 14px; border-bottom: 1px solid var(--ax-border); background: var(--ax-bg); white-space: nowrap;
+  }
+  .mk-table td { padding: 12px 14px; border-bottom: 1px solid #f0f0f0; font-size: 13px; vertical-align: middle; }
+  .mk-table tr:last-child td { border-bottom: 0; }
+
+  .mk-id { display: flex; align-items: center; gap: 10px; }
+  .mk-code {
+    width: 34px; height: 24px; border: 1px solid var(--ax-border); border-radius: 5px;
+    display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--ax-text-2);
+    background: var(--ax-bg); flex: none;
+  }
+  .mk-name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .mk-def {
+    font-size: 10.5px; font-weight: 600; color: #0058ad; background: #e2eefb;
+    border-radius: 10px; padding: 1px 7px;
+  }
+  .mk-id .m { color: var(--ax-text-3); font-size: 12px; margin-top: 1px; }
+  .mk-path a { color: var(--ax-info, #0074e2); font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
+  .mk-dim { color: var(--ax-text-3); }
+  .mk-ok { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .mk-ok.warn { color: #6b5000; }
+  .mk-ev code {
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--ax-text-2); word-break: break-all;
+  }
+  .mk-m { color: var(--ax-text-2); }
+
+  .pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 12px; white-space: nowrap; }
+  .pill.pub { background: #e4f1de; color: #198100; }
+  .pill.sched { background: #e2eefb; color: #0058ad; }
+  .pill.err { background: #fbe5e6; color: #c9303a; }
+  .pill.off { background: #f1f5f9; color: #64748b; }
+
+  .fineprint { font-size: 12.5px; color: var(--ax-text-3); }
+  .fineprint code { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text); width: min(92vw, 460px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .dialog-form input {
+    padding: 8px 11px; border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 13.5px;
+  }
+  .dialog-form .hint { font-size: 12px; color: var(--ax-text-3); }
+  .form-msg { font-size: 13px; margin: 0; }
+  .form-msg.err { color: var(--ax-error, #c9303a); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+</style>
