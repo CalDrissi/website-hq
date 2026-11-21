@@ -1,15 +1,18 @@
 ---
 import type { Site } from '../data/sites';
 import type { FrameVerdict } from '../lib/site-preview';
+import type { PreviewShot } from '../lib/previews';
 import SiteCard from './SiteCard.astro';
 
 interface Props {
   sites: Site[];
   /** slug → frameability verdict for the live preview tiles (KV-cached). */
   previews?: Record<string, FrameVerdict>;
+  /** slug → real homepage screenshot (R2 capture) — the PRIMARY tile art. */
+  shots?: Record<string, PreviewShot>;
 }
 
-const { sites, previews = {} } = Astro.props;
+const { sites, previews = {}, shots = {} } = Astro.props;
 ---
 
 {sites.length === 0 ? (
@@ -18,7 +21,7 @@ const { sites, previews = {} } = Astro.props;
   <div class="grid" role="list">
     {sites.map((site) => (
       <div role="listitem">
-        <SiteCard site={site} preview={previews[site.slug] ?? null} />
+        <SiteCard site={site} preview={previews[site.slug] ?? null} shot={shots[site.slug] ?? null} />
       </div>
     ))}
   </div>

@@ -8,6 +8,7 @@ import { buildNav, defaultNav, type NavGroup, type NavKey } from './nav';
 import { listSites, type StoredSite } from '../../lib/store';
 import { getEnv } from '../../lib/env';
 import { getFramePreview, type FrameVerdict } from '../../lib/site-preview';
+import { getPreviewShot, type PreviewShot } from '../../lib/previews';
 import SitePreviewFrame from '../SitePreviewFrame.astro';
 
 export interface SiteSummary {
@@ -36,12 +37,17 @@ const allSitesHref = site.allSitesHref ?? '/';
 
 // Real roster for the site switcher (KV store — [] is the true empty state).
 let roster: StoredSite[] = [];
-// Live preview frameability verdict for the thumb (KV-cached ~1h).
+// PRIMARY thumb art: the real homepage screenshot captured into R2.
+let shot: PreviewShot | null = null;
+// Legacy iframe fallback (only when no capture exists): frameability verdict.
 let preview: FrameVerdict | null = null;
 try {
   const env = await getEnv();
   roster = await listSites(env.DATA);
-  if (site.slug && site.url) {
+  if (site.slug) {
+    shot = await getPreviewShot(env, site.slug);
+  }
+  if (!shot && site.slug && site.url) {
     preview = await getFramePreview(env, site.slug, site.url, Astro.url.origin);
   }
 } catch {
@@ -72,10 +78,10 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
 
   <div class="site">
     <div class="thumb">
-      {site.thumb ? (
+      {site.thumb && !shot ? (
         <img src={site.thumb} alt={site.name} />
       ) : (
-        <SitePreviewFrame url={site.url} name={site.name} verdict={preview} variant="side" />
+        <SitePreviewFrame url={site.url} name={site.name} shot={shot} verdict={preview} variant="side" />
       )}
       {site.issue && <span class="issue">{site.issue}</span>}
     </div>

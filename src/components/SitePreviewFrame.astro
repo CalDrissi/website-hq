@@ -1,31 +1,37 @@
 ---
 /**
- * Live site preview tile — used by the fleet card thumb and the site-sidebar
- * thumb. HONEST rules:
- *  - the iframe renders ONLY when a server-side frameability check (KV-cached
- *    verdict from src/lib/site-preview.ts) said the production site allows it;
- *  - the iframe is sandboxed, lazy (IntersectionObserver sets src on
- *    visibility), non-interactive (pointer-events none, tabindex -1,
- *    aria-hidden) and scaled to fit the tile; the letter tile stays behind it
- *    until the frame actually loads — never a broken white box;
- *  - when framing is blocked/unreachable, the fallback letter tile renders with
- *    the honest reason + a favicon attempt (hidden on error).
+ * Site preview tile — used by the fleet card thumb and the site-sidebar thumb.
+ * PRIMARY: a REAL homepage screenshot captured into R2 (src/lib/previews.ts —
+ * served via the auth-gated /api/previews/<slug>.png) with a subtle
+ * "captured <age>" badge that turns amber past 7 days.
+ * HONEST rules:
+ *  - the screenshot layer renders ONLY when a real capture exists in R2
+ *    (validated metadata); the badge shows the TRUE capture age;
+ *  - with no capture, the trivial legacy iframe path may render (sandboxed,
+ *    lazy, non-interactive, only when the KV-cached frameability verdict from
+ *    src/lib/site-preview.ts allows it);
+ *  - otherwise the letter tile renders with "no preview captured yet" —
+ *    never a broken white box, never a fake image.
  */
 import type { FrameVerdict } from '../lib/site-preview';
+import type { PreviewShot } from '../lib/previews';
 
 interface Props {
   /** Production URL of the site ('' = nothing to preview). */
   url: string;
   /** Display name — first letter feeds the fallback tile. */
   name: string;
+  /** Real homepage screenshot from R2 (null = no capture yet). PRIMARY. */
+  shot?: PreviewShot | null;
   /** Server-side frameability verdict (null = no URL / not checked). */
   verdict?: FrameVerdict | null;
   /** Viewport scale: 'card' ≈ 25% of a desktop viewport, 'side' ≈ 20%. */
   variant?: 'card' | 'side';
 }
 
-const { url, name, verdict = null, variant = 'card' } = Astro.props;
-const canFrame = Boolean(url) && verdict?.ok === true;
+const { url, name, shot = null, verdict = null, variant = 'card' } = Astro.props;
+// The iframe is only a legacy fallback for sites with NO capture yet.
+const canFrame = !shot && Boolean(url) && verdict?.ok === true;
 const letter = (name || '?').charAt(0).toUpperCase();
 
 let faviconUrl: string | null = null;
@@ -35,17 +41,13 @@ try {
   faviconUrl = null;
 }
 
-// Subtle honest note under the fallback (only when we KNOW why).
-const note =
-  !url
-    ? null
-    : verdict && !verdict.ok
-      ? verdict.reason?.startsWith('site unreachable')
-        ? 'preview unavailable (site unreachable)'
-        : verdict.reason?.includes('HTTP')
-          ? `preview unavailable (${verdict.reason})`
-          : 'preview unavailable (site blocks embedding)'
-      : null;
+// Honest note under the letter fallback: no capture exists yet. (When the
+// screenshot or the iframe renders on top, the fallback stays hidden behind.)
+const note = url && !shot ? 'no preview captured yet' : null;
+
+// Badge over the screenshot: true capture age; amber "stale" past 7 days.
+const badgeText = shot ? (shot.stale ? `stale · captured ${shot.ageLabel}` : `captured ${shot.ageLabel}`) : null;
+const badgeTitle = shot ? `Homepage screenshot captured ${shot.ageLabel} (${shot.capturedAt})` : null;
 ---
 
 <div class={`spf spf-${variant}`} data-spf>
@@ -62,6 +64,20 @@ const note =
     <span class="spf-letter">{letter}</span>
     {note && <span class="spf-note">{note}</span>}
   </div>
+  {shot && (
+    <img
+      class="spf-shot"
+      src={shot.src}
+      alt={`${name} homepage screenshot`}
+      loading="lazy"
+      onerror="this.closest('[data-spf]')?.querySelector('.spf-badge')?.remove(); this.remove()"
+    />
+  )}
+  {badgeText && (
+    <span class={`spf-badge${shot?.stale ? ' spf-stale' : ''}`} title={badgeTitle}>
+      {badgeText}
+    </span>
+  )}
   {canFrame && (
     <iframe
       class="spf-frame"
@@ -139,6 +155,37 @@ const note =
     line-height: 1.3;
   }
   .spf-side .spf-note { font-size: 9.5px; }
+
+  /* --- Screenshot layer (primary) --- */
+  .spf-shot {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top;
+    display: block;
+    background: #fff;
+  }
+  .spf-badge {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    z-index: 2;
+    background: rgba(17, 17, 17, 0.62);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1;
+    padding: 3px 7px;
+    border-radius: 999px;
+    pointer-events: auto;
+    letter-spacing: 0.01em;
+  }
+  .spf-badge.spf-stale {
+    background: rgba(146, 95, 0, 0.88);
+  }
+  .spf-side .spf-badge { font-size: 9px; padding: 2px 6px; }
 
   /* The live frame renders a REAL desktop-ish viewport scaled into the tile:
      400% size at scale(.25) → tile × 4 viewport (card), 500%/.2 for the

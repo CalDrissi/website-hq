@@ -38,3 +38,36 @@ src/components/          React islands (ui-primitives owns shared components)
 Ownership: this repo's `app-infra` lane owns the Astro skeleton, Cloudflare target, and
 `Base.astro`. The full design-token system, shared components, dashboard UI, and data layer
 are owned by other fleet agents and compose on top of this foundation.
+
+## Homepage screenshot previews
+
+Fleet cards and the site-sidebar thumb show a REAL screenshot of each site's homepage,
+stored in R2 (bucket `website-hq-media`, binding `MEDIA`) under `previews/<slug>.png`
+plus `previews/<slug>.json` metadata (`capturedAt`, `url`, `width`, `height`). Screenshots
+are served through the auth-gated `/api/previews/<slug>.png` route (`Cache-Control:
+private, max-age=3600`). Tiles show a "captured <age>" badge that turns amber past 7 days;
+with no capture yet, the letter tile says "no preview captured yet". Model:
+`src/lib/previews.ts`.
+
+Capture tiers:
+
+1. **Cloudflare Browser Rendering REST API** — tried first (`POST
+   /accounts/:id/browser-rendering/screenshot`). As of 2026-11-21 the account token
+   returns `401 {"code":10000,"message":"Authentication error"}` (missing the Browser
+   Rendering permission — same block class as D1). Re-test once the token gains it:
+   `node scripts/capture-previews.mjs --tier=cf`.
+2. **Local Playwright script (ACTIVE)** — `scripts/capture-previews.mjs`: logs into the
+   HQ API with admin creds from env (never hardcoded), reads the real roster, screenshots
+   each site (chromium, 1280×800, 2s settle), and uploads via `wrangler r2 object put`.
+
+```bash
+set -a; . ./cloudflare.local.env; set +a            # wrangler R2 creds
+HQ_USERNAME=... HQ_PASSWORD=... node scripts/capture-previews.mjs   # all roster sites
+node scripts/capture-previews.mjs <slug>                            # one site only
+```
+
+Cron it for periodic refresh (e.g. every 12h):
+
+```
+0 */12 * * *  cd /path/to/website-hq-dev && set -a && . ./cloudflare.local.env && set +a && HQ_USERNAME=... HQ_PASSWORD=... node scripts/capture-previews.mjs
+```

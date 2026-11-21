@@ -4,14 +4,17 @@ import { siteHref } from '../data/sites';
 import { checkedAgoLabel } from '../lib/status-refresh';
 import SitePreviewFrame from './SitePreviewFrame.astro';
 import type { FrameVerdict } from '../lib/site-preview';
+import type { PreviewShot } from '../lib/previews';
 
 interface Props {
   site: Site;
   /** Server-side frameability verdict for the live preview tile (KV-cached). */
   preview?: FrameVerdict | null;
+  /** Real homepage screenshot (R2 capture) — PRIMARY tile art when present. */
+  shot?: PreviewShot | null;
 }
 
-const { site, preview = null } = Astro.props;
+const { site, preview = null, shot = null } = Astro.props;
 const href = siteHref(site);
 
 // "checked Xm ago" freshness label for the stored Cloudflare status snapshot.
@@ -24,10 +27,10 @@ const issueClass = site.status === 'down' ? 'down' : 'warning';
 
 <a class={`card ${statusClass}`.trim()} href={href} aria-label={`Open ${site.name} dashboard`}>
   <div class="thumb">
-    {site.thumb ? (
+    {site.thumb && !shot ? (
       <img src={site.thumb} alt={`${site.name} homepage`} loading="lazy" />
     ) : (
-      <SitePreviewFrame url={site.url} name={site.name} verdict={preview} variant="card" />
+      <SitePreviewFrame url={site.url} name={site.name} shot={shot} verdict={preview} variant="card" />
     )}
     {site.issue && <span class={`issue ${issueClass}`}>{site.issue}</span>}
   </div>

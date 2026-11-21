@@ -8,6 +8,7 @@ import { loadSitesFromKV } from '../data/sites';
 import { getEnv } from '../lib/env';
 import { refreshStaleStatuses } from '../lib/status-refresh';
 import { getFramePreviews, type FrameVerdict } from '../lib/site-preview';
+import { getPreviewShots, type PreviewShot } from '../lib/previews';
 
 export const prerender = false;
 
@@ -37,13 +38,22 @@ const failing = sites.filter((s) => s.status === 'down').length;
 
 const error = Astro.url.searchParams.get('error');
 
-// Live preview frameability verdicts (KV-cached ~1h; misses probed in
-// parallel with bounded timeouts). Failure = no previews, cards fall back.
+// PRIMARY tile art: real homepage screenshots captured into R2 (one parallel
+// metadata read per site). Failure = no shots, tiles fall back honestly.
+let shots: Record<string, PreviewShot> = {};
+try {
+  shots = await getPreviewShots(env, sites.map((s) => s.slug));
+} catch {
+  /* screenshots are an enhancement — the fallback tiles still render */
+}
+
+// Legacy iframe fallback, ONLY for sites without a capture yet: frameability
+// verdicts (KV-cached ~1h; misses probed in parallel with bounded timeouts).
 let previews: Record<string, FrameVerdict> = {};
 try {
   previews = await getFramePreviews(
     env,
-    sites.filter((s) => s.url).map((s) => ({ slug: s.slug, url: s.url })),
+    sites.filter((s) => s.url && !shots[s.slug]).map((s) => ({ slug: s.slug, url: s.url })),
     Astro.url.origin,
   );
 } catch {
@@ -87,7 +97,7 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
       {' '}{allSites.length} {allSites.length === 1 ? 'site' : 'sites'}.
     </p>
   ) : (
-    <FleetGrid sites={sites} previews={previews} />
+    <FleetGrid sites={sites} previews={previews} shots={shots} />
   )}
 
   <!-- Add-tag dialog: opened from a card's "+ tag" — the site is already known. -->
