@@ -1,5 +1,5 @@
 import type { PageStatus, SeoScore, SitemapPage } from './types';
-import { editPageHref, repoFileUrl, type RepoRef } from '../lib/repo-urls';
+import { editPageHref, builderPageHref, repoFileUrl, type RepoRef } from '../lib/repo-urls';
 
 const STATUS_LABEL: Record<PageStatus, string> = {
   published: 'Published',
@@ -50,6 +50,7 @@ interface Props {
 export function PageInfoPanel({ page, onClose, siteSlug, repo }: Props) {
   const fileUrl = page && repo ? repoFileUrl(repo, page.sourceFile) : null;
   const editHref = page ? editPageHref(siteSlug, page.sourceFile) : null;
+  const builderHref = page ? builderPageHref(siteSlug, page.sourceFile) : null;
   const providerLabel = repo?.provider === 'github' ? 'GitHub' : 'GitLab';
 
   return (
@@ -170,9 +171,14 @@ export function PageInfoPanel({ page, onClose, siteSlug, repo }: Props) {
 
           {(editHref || fileUrl) ? (
             <footer className="smd-panel-actions">
+              {builderHref && (
+                <a className="smd-btn smd-btn-primary" href={builderHref}>
+                  Open in builder
+                </a>
+              )}
               {editHref && (
-                <a className="smd-btn smd-btn-primary" href={editHref}>
-                  Edit page
+                <a className="smd-btn" href={editHref}>
+                  Edit raw
                 </a>
               )}
               {fileUrl && (

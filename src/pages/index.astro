@@ -7,6 +7,7 @@ import FleetGrid from '../components/FleetGrid.astro';
 import { loadSitesFromKV } from '../data/sites';
 import { getEnv } from '../lib/env';
 import { refreshStaleStatuses } from '../lib/status-refresh';
+import { getFramePreviews, type FrameVerdict } from '../lib/site-preview';
 
 export const prerender = false;
 
@@ -35,6 +36,19 @@ const deployed = sites.filter((s) => s.status === 'healthy').length;
 const failing = sites.filter((s) => s.status === 'down').length;
 
 const error = Astro.url.searchParams.get('error');
+
+// Live preview frameability verdicts (KV-cached ~1h; misses probed in
+// parallel with bounded timeouts). Failure = no previews, cards fall back.
+let previews: Record<string, FrameVerdict> = {};
+try {
+  previews = await getFramePreviews(
+    env,
+    sites.filter((s) => s.url).map((s) => ({ slug: s.slug, url: s.url })),
+    Astro.url.origin,
+  );
+} catch {
+  /* previews are an enhancement — the letter tiles still render */
+}
 
 // Distinct tags across the whole fleet (for the sidebar).
 const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a, b) =>
@@ -73,7 +87,7 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
       {' '}{allSites.length} {allSites.length === 1 ? 'site' : 'sites'}.
     </p>
   ) : (
-    <FleetGrid sites={sites} />
+    <FleetGrid sites={sites} previews={previews} />
   )}
 
   <!-- Add-tag dialog: opened from a card's "+ tag" — the site is already known. -->

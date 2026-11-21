@@ -45,3 +45,12 @@ export function editPageHref(
   if (!siteSlug || !sourceFile) return null;
   return `/sites/${siteSlug}/edit?path=${encodeURIComponent(sourceFile)}`;
 }
+
+/** In-app BLOCK BUILDER URL for a page's source file. Null when no file. */
+export function builderPageHref(
+  siteSlug: string | null | undefined,
+  sourceFile: string | null | undefined,
+): string | null {
+  if (!siteSlug || !sourceFile) return null;
+  return `/sites/${siteSlug}/builder?path=${encodeURIComponent(sourceFile)}`;
+}

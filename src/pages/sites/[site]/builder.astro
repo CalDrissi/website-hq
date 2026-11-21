@@ -1,0 +1,890 @@
+---
+/**
+ * Page BUILDER — route /sites/[site]/builder?path=<repo-relative file>.
+ *
+ * A structured editor over a page's REAL markdown (mockups/later/
+ * page-builder.mockup.html, Astryx Neutral), honest about its limits:
+ *  - the real file is loaded from the provider; the client splits it into
+ *    blocks (headings/paragraphs/lists/tables/code) with src/lib/md-blocks —
+ *    a split whose reassembly is BYTE-IDENTICAL for an unedited file
+ *    (unit-tested); unsafe constructs (code fences, raw HTML, hr) are
+ *    LOCKED raw blocks, editable as raw text, never auto-reformatted;
+ *  - the center pane is a sanitized client-side render, clearly labeled
+ *    "Preview — not the live site";
+ *  - the frontmatter panel edits title/status/description with the same
+ *    conventions as PATCH /content (setFrontmatterField/setContentStatus);
+ *  - Save = ONE commit of the reassembled markdown via PUT /content
+ *    (conflict-guarded; with today's read-only GitLab token it 403s with the
+ *    exact scope message linking /settings);
+ *  - "Raw" in the top bar switches to the plain editor (/edit).
+ * Auth: gated by src/middleware.ts.
+ */
+import Base from '../../../layouts/Base.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { getRepoFile, isSafeRepoPath } from '../../../lib/content-files';
+import { repoFileUrl, editPageHref } from '../../../lib/repo-urls';
+import { getFrontmatterField, getContentStatus } from '../../../lib/frontmatter';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const path = Astro.url.searchParams.get('path') ?? '';
+
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+// Unknown/deleted site → real 404 (branded 404.astro), not a soft-200 shell.
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+let loadError: string | null = null;
+let file: { content: string; baseRef: string; branch: string } | null = null;
+
+if (!record.repo) {
+  loadError = 'No Git repo connected to this site — connect one to edit its content.';
+} else if (!isSafeRepoPath(path)) {
+  loadError = 'Invalid or missing ?path — open the builder from the Pages screen or the sitemap panel.';
+} else {
+  const result = await getRepoFile(env, record, path);
+  if (result.ok) {
+    file = { content: result.file.content, baseRef: result.file.baseRef, branch: result.file.branch };
+  } else {
+    loadError = result.error;
+  }
+}
+
+const repo = record.repo ?? null;
+const fileUrl = repo && path ? repoFileUrl(repo, path) : null;
+const providerLabel = repo?.provider === 'github' ? 'GitHub' : 'GitLab';
+const rawHref = editPageHref(slug, path);
+const fileName = path.split('/').pop() ?? path;
+
+const config = file
+  ? {
+      slug,
+      path,
+      baseRef: file.baseRef,
+      branch: file.branch,
+      content: file.content,
+      fm: {
+        title: getFrontmatterField(file.content, 'title') ?? '',
+        status: getContentStatus(file.content),
+        description: getFrontmatterField(file.content, 'description') ?? '',
+      },
+    }
+  : null;
+---
+
+<Base title={`${record.name} · Builder · ${fileName}`}>
+  <div class="builder">
+    <header class="bar">
+      <a class="back" href={`/sites/${slug}/pages`}>← {record.name}</a>
+      <div class="page">
+        {fileName}
+        <small><code>{path || '—'}</code>{repo && ` · ${repo.fullName}`}{file && ` @ ${file.branch}`}</small>
+      </div>
+      <div class="grow"></div>
+      <div class="seg" role="tablist" aria-label="Editor mode">
+        <span class="on" role="tab" aria-selected="true">Builder</span>
+        {rawHref ? <a role="tab" href={rawHref}>Raw</a> : <span role="tab">Raw</span>}
+      </div>
+      <div class="grow"></div>
+      <span class="count" id="bld-count" role="status" aria-live="polite">No changes</span>
+      <button type="button" class="btn" id="bld-discard" disabled>Discard</button>
+      <button type="button" class="btn primary" id="bld-save" disabled>
+        Save — commit{file ? ` to ${file.branch}` : ''}
+      </button>
+    </header>
+
+    {loadError ? (
+      <div class="err-wrap">
+        <p class="error">{loadError}</p>
+        <p class="muted">
+          <a href={`/sites/${slug}/pages`}>← Back to pages</a>
+          {fileUrl && (
+            <>
+              {' · '}
+              <a href={fileUrl} target="_blank" rel="noopener noreferrer">Open in {providerLabel} ↗</a>
+            </>
+          )}
+        </p>
+      </div>
+    ) : (
+      <div class="wrap">
+        <aside class="side" aria-label="Blocks">
+          <h3>Blocks</h3>
+          <div id="bld-stack" role="list"></div>
+          <div class="addrow">
+            <button type="button" class="btn addblk" data-add="paragraph">+ Paragraph</button>
+            <button type="button" class="btn addblk" data-add="heading">+ Heading</button>
+          </div>
+          <div class="legend">
+            <span><i class="lg-mod"></i>Edited</span>
+            <span><i class="lg-add"></i>New</span>
+            <span><i class="lg-lock"></i>Raw block</span>
+          </div>
+        </aside>
+
+        <section class="canvas">
+          <div class="col-h">
+            <b>Preview</b>
+            <span class="pill">not the live site — a sanitized client-side render of this markdown</span>
+          </div>
+          <div class="frame">
+            <div class="pv" id="bld-preview"></div>
+          </div>
+        </section>
+
+        <aside class="insp" aria-label="Inspector">
+          <div id="bld-insp"></div>
+
+          <h3 class="fm-h">Frontmatter</h3>
+          <div class="f">
+            <label for="fm-title">Title</label>
+            <input id="fm-title" type="text" maxlength="200" autocomplete="off" />
+          </div>
+          <div class="f">
+            <label for="fm-status">Status</label>
+            <select id="fm-status">
+              <option value="published">Published</option>
+              <option value="draft">Draft</option>
+            </select>
+          </div>
+          <div class="f">
+            <label for="fm-desc">SEO description</label>
+            <textarea id="fm-desc" rows="3" maxlength="300"></textarea>
+          </div>
+          <p class="hint">
+            Saved with the same frontmatter conventions as the Pages screen —
+            only fields you change are touched; every other byte is preserved.
+          </p>
+
+          <div class="meta">
+            <h3>File</h3>
+            <p class="muted">
+              Saving creates ONE commit on <strong>{repo?.fullName}</strong> ({file?.branch}).
+              {fileUrl && (
+                <>
+                  {' '}
+                  <a href={fileUrl} target="_blank" rel="noopener noreferrer">Open in {providerLabel} ↗</a>
+                </>
+              )}
+            </p>
+            <p class="status" id="bld-status" role="status" aria-live="polite"></p>
+          </div>
+        </aside>
+      </div>
+    )}
+  </div>
+
+  {config && (
+    <script type="application/json" id="bld-config" set:html={JSON.stringify(config).replace(/</g, '\\u003c')} />
+  )}
+</Base>
+
+<script>
+  import {
+    splitBlocks,
+    reassemble,
+    blockLabel,
+    renderBlockHtml,
+    DEFAULT_SEP,
+    type MdBlock,
+    type BlockKind,
+  } from '../../../lib/md-blocks';
+  import {
+    setFrontmatterField,
+    setContentStatus,
+    getContentStatus,
+    getFrontmatterField,
+  } from '../../../lib/frontmatter';
+
+  interface BuilderConfig {
+    slug: string;
+    path: string;
+    baseRef: string;
+    branch: string;
+    content: string;
+    fm: { title: string; status: 'published' | 'draft'; description: string };
+  }
+
+  const cfgEl = document.getElementById('bld-config');
+  if (cfgEl) {
+    const cfg = JSON.parse(cfgEl.textContent || 'null') as BuilderConfig;
+
+    type Block = MdBlock & { orig: string | null; origIdx: number | null };
+
+    const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const stackEl = $('bld-stack');
+    const previewEl = $('bld-preview');
+    const inspEl = $('bld-insp');
+    const countEl = $('bld-count');
+    const statusEl = $('bld-status');
+    const saveBtn = $<HTMLButtonElement>('bld-save');
+    const discardBtn = $<HTMLButtonElement>('bld-discard');
+    const fmTitle = $<HTMLInputElement>('fm-title');
+    const fmStatus = $<HTMLSelectElement>('fm-status');
+    const fmDesc = $<HTMLTextAreaElement>('fm-desc');
+
+    let origContent = cfg.content;
+    let origFm = { ...cfg.fm };
+    let baseRef = cfg.baseRef;
+    let prefix = '';
+    let blocks: Block[] = [];
+    let selected = -1;
+
+    const KIND_LABEL: Record<BlockKind, string> = {
+      heading: 'Heading',
+      paragraph: 'Paragraph',
+      list: 'List',
+      table: 'Table',
+      code: 'Code (raw)',
+      html: 'HTML (raw)',
+      hr: 'Divider (raw)',
+    };
+
+    function loadFrom(content: string) {
+      const split = splitBlocks(content);
+      prefix = split.prefix;
+      blocks = split.blocks.map((b, i) => ({ ...b, orig: b.text, origIdx: i }));
+      selected = blocks.length > 0 ? 0 : -1;
+      fmTitle.value = origFm.title;
+      fmStatus.value = origFm.status;
+      fmDesc.value = origFm.description;
+      // Round-trip guard: the split MUST reassemble byte-identically. If it
+      // ever doesn't, saving is disabled — honesty over convenience.
+      if (reassemble(split) !== content) {
+        renderMsg('This file cannot be split into blocks safely — use the Raw editor instead.', true);
+        saveBtn.disabled = true;
+        stackEl.innerHTML = '';
+        previewEl.textContent = '';
+        return false;
+      }
+      return true;
+    }
+
+    /** Current body (prefix + blocks), BEFORE frontmatter-field edits. */
+    const currentBody = () => reassemble({ prefix, blocks });
+
+    /** Full file content with frontmatter edits applied (what Save commits). */
+    function currentContent(): string {
+      let out = currentBody();
+      if (fmTitle.value.trim() !== origFm.title && fmTitle.value.trim() !== '') {
+        out = setFrontmatterField(out, 'title', fmTitle.value.trim());
+      }
+      if (fmDesc.value.trim() !== origFm.description && fmDesc.value.trim() !== '') {
+        out = setFrontmatterField(out, 'description', fmDesc.value.trim());
+      }
+      if (fmStatus.value !== getContentStatus(out)) {
+        out = setContentStatus(out, fmStatus.value as 'published' | 'draft');
+      }
+      return out;
+    }
+
+    function changeSummary(): { count: number; label: string } {
+      let edited = 0;
+      let added = 0;
+      for (const b of blocks) {
+        if (b.orig === null) added++;
+        else if (b.text !== b.orig) edited++;
+      }
+      const keptIdx = blocks.filter((b) => b.origIdx !== null).map((b) => b.origIdx as number);
+      const removed = splitBlocks(origContent).blocks.length - keptIdx.length;
+      const moved = keptIdx.some((v, i) => i > 0 && v < keptIdx[i - 1]) ? 1 : 0;
+      let fmChanges = 0;
+      if (fmTitle.value.trim() !== origFm.title) fmChanges++;
+      if (fmDesc.value.trim() !== origFm.description) fmChanges++;
+      if (fmStatus.value !== origFm.status) fmChanges++;
+      const count = edited + added + removed + moved + fmChanges;
+      if (count === 0) return { count, label: 'No changes' };
+      const bits: string[] = [];
+      if (edited) bits.push(`${edited} edited`);
+      if (added) bits.push(`${added} new`);
+      if (removed) bits.push(`${removed} removed`);
+      if (moved) bits.push('reordered');
+      if (fmChanges) bits.push(`${fmChanges} frontmatter`);
+      return { count, label: bits.join(' · ') };
+    }
+
+    function renderStack() {
+      stackEl.innerHTML = '';
+      blocks.forEach((b, i) => {
+        const row = document.createElement('div');
+        row.className =
+          'blk' +
+          (i === selected ? ' sel' : '') +
+          (b.orig === null ? ' add' : b.text !== b.orig ? ' mod' : '') +
+          (b.locked ? ' lock' : '');
+        row.setAttribute('role', 'listitem');
+        const ic = document.createElement('span');
+        ic.className = 'ic';
+        ic.textContent =
+          b.kind === 'heading' ? 'H' : b.kind === 'table' ? '▦' : b.kind === 'list' ? '≔'
+          : b.kind === 'code' ? '{}' : b.kind === 'html' ? '<>' : b.kind === 'hr' ? '—' : '¶';
+        const lbl = document.createElement('span');
+        lbl.className = 'lbl';
+        lbl.textContent = blockLabel(b);
+        lbl.title = `${KIND_LABEL[b.kind]} — ${blockLabel(b)}`;
+        const tools = document.createElement('span');
+        tools.className = 'tools';
+        const mk = (txt: string, title: string, fn: () => void, disabled = false) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = txt;
+          btn.title = title;
+          btn.disabled = disabled;
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            fn();
+          });
+          tools.appendChild(btn);
+        };
+        mk('↑', 'Move up', () => moveBlock(i, -1), i === 0);
+        mk('↓', 'Move down', () => moveBlock(i, +1), i === blocks.length - 1);
+        mk('×', 'Delete block', () => deleteBlock(i));
+        row.append(ic, lbl, tools);
+        row.addEventListener('click', () => select(i));
+        stackEl.appendChild(row);
+      });
+      if (blocks.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'empty';
+        p.textContent = 'No blocks — add a paragraph or heading below.';
+        stackEl.appendChild(p);
+      }
+    }
+
+    function renderPreview() {
+      previewEl.innerHTML = '';
+      blocks.forEach((b, i) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'pv-blk' + (i === selected ? ' sel' : '');
+        wrap.innerHTML = renderBlockHtml(b); // sanitized in md-blocks (escape-first)
+        wrap.addEventListener('click', () => select(i));
+        previewEl.appendChild(wrap);
+      });
+      if (blocks.length === 0) {
+        previewEl.innerHTML = '<p class="pv-empty">Empty page body.</p>';
+      }
+    }
+
+    function renderInspector() {
+      inspEl.innerHTML = '';
+      const b = blocks[selected];
+      const head = document.createElement('div');
+      head.className = 'insp-title';
+      if (!b) {
+        head.innerHTML = '<b>No block selected</b>';
+        inspEl.appendChild(head);
+        return;
+      }
+      const tag = b.orig === null ? '<span class="tag add">New</span>' : b.text !== b.orig ? '<span class="tag mod">Edited</span>' : '';
+      head.innerHTML = `<b></b>${tag}`;
+      (head.querySelector('b') as HTMLElement).textContent = KIND_LABEL[b.kind];
+      inspEl.appendChild(head);
+
+      if (b.locked) {
+        const note = document.createElement('p');
+        note.className = 'lock-note';
+        note.textContent =
+          'Raw block — this construct has no safe structured editing, so it is edited as raw text (never auto-reformatted).';
+        inspEl.appendChild(note);
+      }
+
+      const ta = document.createElement('textarea');
+      ta.value = b.text;
+      ta.rows = Math.min(18, Math.max(4, b.text.split('\n').length + 1));
+      ta.spellcheck = false;
+      ta.setAttribute('aria-label', 'Block source text');
+      ta.addEventListener('input', () => {
+        b.text = ta.value;
+        renderStack();
+        renderPreview();
+        updateBar();
+      });
+      inspEl.appendChild(ta);
+
+      if (b.orig !== null && b.text !== b.orig) {
+        const revert = document.createElement('button');
+        revert.type = 'button';
+        revert.className = 'revert';
+        revert.textContent = 'Revert block';
+        revert.addEventListener('click', () => {
+          b.text = b.orig as string;
+          renderAll();
+        });
+        inspEl.appendChild(revert);
+      }
+    }
+
+    function updateBar() {
+      const { label } = changeSummary();
+      const dirty = currentContent() !== origContent;
+      countEl.textContent = dirty ? label : 'No changes';
+      countEl.classList.toggle('dirty', dirty);
+      saveBtn.disabled = !dirty || !baseRef;
+      discardBtn.disabled = !dirty;
+    }
+
+    function renderAll() {
+      renderStack();
+      renderPreview();
+      renderInspector();
+      updateBar();
+    }
+
+    function select(i: number) {
+      selected = i;
+      renderAll();
+    }
+
+    function moveBlock(i: number, dir: -1 | 1) {
+      const j = i + dir;
+      if (j < 0 || j >= blocks.length) return;
+      const [b] = blocks.splice(i, 1);
+      blocks.splice(j, 0, b);
+      // Every NON-LAST block needs a separator so blocks never fuse together
+      // (only touched when actually missing — bytes stay minimal).
+      blocks.forEach((blk, idx) => {
+        if (idx < blocks.length - 1 && blk.sep === '') blk.sep = DEFAULT_SEP;
+      });
+      selected = j;
+      renderAll();
+    }
+
+    function deleteBlock(i: number) {
+      blocks.splice(i, 1);
+      if (selected >= blocks.length) selected = blocks.length - 1;
+      renderAll();
+    }
+
+    document.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.dataset.add as 'paragraph' | 'heading';
+        const block: Block = {
+          kind,
+          text: kind === 'heading' ? '## New heading' : 'New paragraph',
+          sep: DEFAULT_SEP,
+          locked: false,
+          orig: null,
+          origIdx: null,
+        };
+        const at = selected >= 0 ? selected + 1 : blocks.length;
+        // Ensure the block BEFORE the insertion point separates properly.
+        if (at > 0 && blocks[at - 1] && blocks[at - 1].sep === '') blocks[at - 1].sep = DEFAULT_SEP;
+        blocks.splice(at, 0, block);
+        selected = at;
+        renderAll();
+        const ta = inspEl.querySelector('textarea');
+        ta?.focus();
+        ta?.select();
+      });
+    });
+
+    [fmTitle, fmDesc].forEach((el) => el.addEventListener('input', updateBar));
+    fmStatus.addEventListener('change', updateBar);
+
+    discardBtn.addEventListener('click', () => {
+      loadFrom(origContent);
+      renderAll();
+      renderMsg('', false);
+    });
+
+    function renderMsg(text: string, isErr: boolean) {
+      statusEl.className = 'status' + (isErr ? ' status-error' : text ? ' status-ok' : '');
+      statusEl.textContent = '';
+      // Render "/settings" in token-scope errors as a real Settings link.
+      String(text)
+        .split('/settings')
+        .forEach((part, i) => {
+          if (i > 0) {
+            const link = document.createElement('a');
+            link.href = '/settings';
+            link.textContent = 'Settings';
+            statusEl.appendChild(link);
+          }
+          statusEl.append(part);
+        });
+    }
+
+    saveBtn.addEventListener('click', async () => {
+      if (!baseRef) return;
+      saveBtn.disabled = true;
+      renderMsg('Committing…', false);
+      try {
+        const res = await fetch(`/api/sites/${encodeURIComponent(cfg.slug)}/content`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: cfg.path, content: currentContent(), baseRef }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          conflict?: boolean;
+          commit?: { shortId: string | null; url: string | null };
+          newBaseRef?: string | null;
+        };
+        if (!res.ok) {
+          renderMsg(body.error || `Commit failed (${res.status}).`, true);
+          if (body.conflict) {
+            statusEl.append(' ');
+            const reload = document.createElement('a');
+            reload.href = location.href;
+            reload.textContent = 'Reload the file';
+            statusEl.appendChild(reload);
+          }
+          updateBar();
+          return;
+        }
+        const committed = currentContent();
+        origContent = committed;
+        // Re-derive the frontmatter baseline from the COMMITTED bytes.
+        origFm = {
+          title: getFrontmatterField(committed, 'title') ?? '',
+          status: getContentStatus(committed),
+          description: getFrontmatterField(committed, 'description') ?? '',
+        };
+        if (body.newBaseRef) {
+          baseRef = body.newBaseRef;
+        } else {
+          baseRef = '';
+        }
+        loadFrom(origContent);
+        renderAll();
+        renderMsg('Committed ', false);
+        if (body.commit?.shortId) {
+          if (body.commit.url) {
+            const a = document.createElement('a');
+            a.href = body.commit.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = `${body.commit.shortId} ↗`;
+            statusEl.appendChild(a);
+          } else {
+            statusEl.append(body.commit.shortId);
+          }
+        } else {
+          statusEl.append('(commit id unavailable — check the repo).');
+        }
+        if (!baseRef) statusEl.append(' — reload before saving again.');
+      } catch (err) {
+        renderMsg(`Network error: ${(err as Error).message}`, true);
+        updateBar();
+      }
+    });
+
+    if (loadFrom(origContent)) renderAll();
+  }
+</script>
+
+<style>
+  .builder {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    min-width: 1240px;
+    background: var(--ax-bg);
+  }
+
+  /* ---------- top bar ---------- */
+  .bar {
+    height: 56px;
+    background: var(--ax-surface);
+    border-bottom: 1px solid var(--ax-border);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 16px;
+    flex: none;
+  }
+  .back { color: var(--ax-text-3); font-size: 13px; text-decoration: none; white-space: nowrap; }
+  .back:hover { color: var(--ax-text-2); }
+  .page { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page small { color: var(--ax-text-3); font-weight: 400; margin-left: 6px; }
+  .page small code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; }
+  .grow { flex: 1; }
+  .seg {
+    display: flex;
+    background: #e8e8e8;
+    border-radius: var(--ax-r-el);
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg span, .seg a {
+    padding: 5px 14px;
+    font-size: 13px;
+    color: var(--ax-text-2);
+    border-radius: 7px;
+    text-decoration: none;
+  }
+  .seg .on {
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font-weight: 600;
+    box-shadow: 0 0 0 1px var(--ax-border), 0 1px 2px rgba(0, 0, 0, .06);
+  }
+  .seg a:hover { color: var(--ax-text); }
+  .count { font-size: 13px; color: var(--ax-text-3); white-space: nowrap; }
+  .count.dirty { color: var(--ax-on-warning); font-weight: 500; }
+
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 7px 14px;
+    border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border);
+    background: var(--ax-surface);
+    color: var(--ax-text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover:not(:disabled) { background: #f7f7f7; }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #333; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
+  /* ---------- 3-column layout ---------- */
+  .wrap {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 280px minmax(0, 1fr) 340px;
+    min-height: 0;
+  }
+  .side {
+    background: var(--ax-surface);
+    border-right: 1px solid var(--ax-border);
+    padding: 14px 12px;
+    overflow: auto;
+  }
+  .side h3, .insp h3 {
+    font-size: 11px;
+    color: var(--ax-text-3);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    font-weight: 600;
+    margin: 4px 6px 10px;
+  }
+  .addrow { display: flex; gap: 6px; margin-top: 8px; }
+  .addrow .addblk {
+    flex: 1;
+    justify-content: center;
+    border-style: dashed;
+    color: var(--ax-text-2);
+    font-weight: 500;
+  }
+  .legend {
+    display: flex;
+    gap: 12px;
+    font-size: 11.5px;
+    color: var(--ax-text-2);
+    margin: 14px 6px 0;
+  }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+  .legend .lg-mod { background: #e6b400; }
+  .legend .lg-add { background: var(--ax-success); }
+  .legend .lg-lock { background: var(--ax-text-3); }
+
+  .canvas { overflow: auto; padding: 18px; }
+  .col-h {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--ax-text-2);
+    margin-bottom: 8px;
+  }
+  .col-h b { color: var(--ax-text); font-weight: 600; }
+  .col-h .pill {
+    font-size: 11px;
+    padding: 1px 7px;
+    border-radius: 10px;
+    background: var(--ax-warning-muted);
+    color: var(--ax-on-warning);
+    font-weight: 600;
+  }
+  .frame {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    overflow: hidden;
+    max-width: 860px;
+    margin: 0 auto;
+  }
+
+  .insp {
+    background: var(--ax-surface);
+    border-left: 1px solid var(--ax-border);
+    padding: 14px 16px;
+    overflow: auto;
+  }
+  .fm-h { margin-top: 18px !important; }
+  .f { margin-bottom: 12px; }
+  .f label { display: block; font-size: 12px; color: var(--ax-text-2); margin-bottom: 5px; }
+  .f input, .f select, .f textarea {
+    width: 100%;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 13px;
+  }
+  .f textarea { resize: vertical; }
+  .hint { font-size: 11.5px; color: var(--ax-text-3); line-height: 1.5; margin: 2px 0 0; }
+  .meta { border-top: 1px solid var(--ax-border); margin-top: 16px; padding-top: 14px; }
+  .muted { color: var(--ax-text-2); font-size: 12.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .muted a { color: var(--ax-info); }
+
+  .err-wrap { padding: 32px; max-width: 720px; }
+  .error {
+    color: #b3261e;
+    background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    margin-bottom: 10px;
+  }
+</style>
+
+<style is:global>
+  /* Block stack rows + inspector internals are built by the client script. */
+  #bld-stack .blk {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 9px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    margin-bottom: 6px;
+    background: var(--ax-surface);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  #bld-stack .blk:hover { border-color: var(--ax-border-em); }
+  #bld-stack .blk.sel { border-color: var(--ax-accent); box-shadow: 0 0 0 2px rgba(0, 0, 0, .12); }
+  #bld-stack .blk.mod { border-left: 3px solid #e6b400; }
+  #bld-stack .blk.add { border-left: 3px solid var(--ax-success); }
+  #bld-stack .blk .ic {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    background: var(--ax-bg);
+    display: grid;
+    place-items: center;
+    font-size: 10.5px;
+    color: var(--ax-text-2);
+    flex: none;
+  }
+  #bld-stack .blk.lock .ic { background: #ececec; }
+  #bld-stack .blk .lbl {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #bld-stack .blk .tools { display: none; gap: 2px; flex: none; }
+  #bld-stack .blk:hover .tools, #bld-stack .blk.sel .tools { display: inline-flex; }
+  #bld-stack .blk .tools button {
+    border: 0;
+    background: transparent;
+    color: var(--ax-text-3);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  #bld-stack .blk .tools button:hover:not(:disabled) { background: var(--ax-hover); color: var(--ax-text); }
+  #bld-stack .blk .tools button:disabled { opacity: .35; cursor: default; }
+  #bld-stack .empty { color: var(--ax-text-3); font-size: 12.5px; padding: 6px; }
+
+  /* Preview pane (sanitized render) */
+  .pv { padding: 26px 30px; font-size: 14px; line-height: 1.65; color: var(--ax-text); }
+  .pv .pv-blk { border-radius: 6px; padding: 2px 8px; margin: 0 -8px; cursor: pointer; }
+  .pv .pv-blk:hover { background: var(--ax-hover); }
+  .pv .pv-blk.sel { outline: 2px solid var(--ax-accent); outline-offset: 0; background: rgba(0, 0, 0, .03); }
+  .pv h1 { font-size: 24px; margin: 14px 0 8px; letter-spacing: -.01em; }
+  .pv h2 { font-size: 19px; margin: 14px 0 6px; }
+  .pv h3 { font-size: 16px; margin: 12px 0 6px; }
+  .pv h4, .pv h5, .pv h6 { font-size: 14px; margin: 10px 0 4px; }
+  .pv p { margin: 8px 0; }
+  .pv ul, .pv ol { margin: 8px 0; padding-left: 22px; }
+  .pv li.pv-nested { margin-left: 18px; list-style-type: circle; }
+  .pv table { border-collapse: collapse; margin: 10px 0; width: 100%; }
+  .pv th, .pv td { border: 1px solid var(--ax-border); padding: 6px 10px; text-align: left; font-size: 13px; }
+  .pv th { background: var(--ax-bg); font-weight: 600; }
+  .pv pre {
+    background: #f6f6f6;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    padding: 10px 12px;
+    overflow: auto;
+    font-size: 12.5px;
+  }
+  .pv code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pv .pv-raw-html { border-style: dashed; }
+  .pv .pv-img { color: var(--ax-text-3); }
+  .pv hr { border: 0; border-top: 1px solid var(--ax-border); margin: 14px 0; }
+  .pv a { color: var(--ax-info); }
+  .pv .pv-empty { color: var(--ax-text-3); }
+
+  /* Inspector internals */
+  #bld-insp .insp-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  #bld-insp .insp-title b { font-size: 14px; }
+  #bld-insp .tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  #bld-insp .tag.mod { background: var(--ax-warning-muted); color: var(--ax-on-warning); }
+  #bld-insp .tag.add { background: var(--ax-success-muted); color: var(--ax-success); }
+  #bld-insp textarea {
+    width: 100%;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+    line-height: 1.6;
+    resize: vertical;
+  }
+  #bld-insp .lock-note {
+    font-size: 11.5px;
+    color: var(--ax-on-warning);
+    background: var(--ax-warning-muted);
+    border: 1px solid #f1dc8a;
+    border-radius: var(--ax-r-el);
+    padding: 6px 9px;
+    margin: 0 0 8px;
+    line-height: 1.45;
+  }
+  #bld-insp .revert {
+    margin-top: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--ax-info);
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+  }
+  .status { font-size: 12.5px; color: var(--ax-text-2); margin: 10px 0 0; min-height: 1.2em; }
+  .status.status-ok { color: #1a7f37; }
+  .status.status-error { color: #b3261e; }
+  .status a { color: inherit; font-weight: 600; }
+</style>

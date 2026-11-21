@@ -12,7 +12,7 @@ interface Props {
   /** Roster (slug + name) for the sidebar add-tag dialog's site picker. */
   siteOptions?: Array<{ slug: string; name: string }>;
   /** Which sidebar nav entry is active. */
-  active?: 'sites' | 'settings';
+  active?: 'sites' | 'business' | 'settings';
 }
 
 const {
@@ -43,6 +43,9 @@ const {
         <nav class="side">
           <a href="/" class:list={[{ active: active === 'sites' }]} aria-current={active === 'sites' ? 'page' : undefined}>
             All sites {siteCount != null && <span class="n">{siteCount}</span>}
+          </a>
+          <a href="/business" class:list={[{ active: active === 'business' }]} aria-current={active === 'business' ? 'page' : undefined}>
+            Business HQ
           </a>
           <a href="/settings" class:list={[{ active: active === 'settings' }]} aria-current={active === 'settings' ? 'page' : undefined}>
             Settings

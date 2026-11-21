@@ -1,0 +1,449 @@
+---
+/**
+ * Business HQ — route /business (mockups/later/business-hq.mockup.html,
+ * Astryx Neutral), the fleet-wide BUSINESS rollup from REAL data only:
+ *
+ *   - leads per site + totals (new/contacted/closed) — KV leads:<slug>
+ *   - orders + per-currency revenue, last 30 days    — KV orders:<slug>
+ *   - requests/day (7-day avg, cached by the status refresh) — CF analytics
+ *   - deploy status + health summary                 — stored CF snapshots
+ *
+ * HARD RULES honored: no invented KPIs (no goals/renewal-rate/conversion the
+ * data doesn't hold), no fake charts; true empty states with links to wire
+ * capture. Every row links into the site's own screens. The mockup's
+ * niche/goal/funnel widgets are OMITTED because that data does not exist here.
+ * Auth: gated by src/middleware.ts.
+ */
+import FleetLayout from '../layouts/FleetLayout.astro';
+import { loadSitesFromKV } from '../data/sites';
+import { getEnv } from '../lib/env';
+import { refreshStaleStatuses } from '../lib/status-refresh';
+import { listSites } from '../lib/store';
+import { listLeads, listOrders } from '../lib/capture';
+import {
+  rollupLeads,
+  sumLeadRollups,
+  rollupOrders,
+  sumCurrencyMaps,
+  formatRevenue,
+  REVENUE_WINDOW_DAYS,
+  type LeadRollup,
+  type OrderRollup,
+} from '../lib/business-rollup';
+
+export const prerender = false;
+
+const env = await getEnv();
+
+// Same freshness pass as the fleet page (bounded, best-effort).
+try {
+  await refreshStaleStatuses(env);
+} catch {
+  /* stored snapshots still render with their age */
+}
+
+const stored = await listSites(env.DATA);
+const cards = await loadSitesFromKV(env.DATA); // same status/visits mapping as the fleet grid
+
+interface Row {
+  slug: string;
+  name: string;
+  url: string;
+  status: string; // healthy | warning | down | none
+  deployStatus: string | null;
+  leads: LeadRollup;
+  orders: OrderRollup;
+  /** Cached requests/day (7-day avg) or null + the honest note. */
+  reqPerDay: number | null;
+  reqNote: string | null;
+}
+
+const rows: Row[] = await Promise.all(
+  stored.map(async (s): Promise<Row> => {
+    const [leads, orders] = await Promise.all([
+      listLeads(env.DATA, s.slug),
+      listOrders(env.DATA, s.slug),
+    ]);
+    const card = cards.find((c) => c.slug === s.slug);
+    return {
+      slug: s.slug,
+      name: s.name,
+      url: s.url,
+      status: card?.status ?? 'none',
+      deployStatus: s.cloudflare?.status ?? null,
+      leads: rollupLeads(leads),
+      orders: rollupOrders(orders),
+      reqPerDay: typeof s.cloudflare?.visitsPerDay === 'number' ? s.cloudflare.visitsPerDay : null,
+      reqNote: s.cloudflare
+        ? typeof s.cloudflare.visitsPerDay === 'number'
+          ? null
+          : (s.cloudflare.analyticsNote ?? 'analytics not fetched yet')
+        : 'no CF project',
+    };
+  }),
+);
+
+// Sort by 30d order count, then leads, then name — the "busiest first" view.
+rows.sort(
+  (a, b) => b.orders.count - a.orders.count || b.leads.total - a.leads.total || a.name.localeCompare(b.name),
+);
+
+const totalLeads = sumLeadRollups(rows.map((r) => r.leads));
+const totalOrders = rows.reduce((n, r) => n + r.orders.count, 0);
+const totalRevenue = sumCurrencyMaps(rows.map((r) => r.orders.revenue));
+const sitesWithAnalytics = rows.filter((r) => r.reqPerDay !== null);
+const totalReqPerDay = sitesWithAnalytics.reduce((n, r) => n + (r.reqPerDay ?? 0), 0);
+const deployed = rows.filter((r) => r.status === 'healthy').length;
+const failing = rows.filter((r) => r.status === 'down').length;
+const building = rows.filter((r) => r.status === 'warning').length;
+
+// Needs-action rail: ONLY real conditions derived from stored data.
+interface Alert {
+  tone: 'red' | 'amber' | 'blue';
+  title: string;
+  sub: string;
+  href: string;
+  action: string;
+}
+const alerts: Alert[] = [];
+for (const r of rows) {
+  if (r.status === 'down') {
+    alerts.push({
+      tone: 'red',
+      title: `${r.name}: last deploy ${r.deployStatus ?? 'failed'}`,
+      sub: 'Cloudflare reports the latest deploy did not go live.',
+      href: `/sites/${r.slug}/deploys`,
+      action: 'Open deploys →',
+    });
+  }
+}
+for (const r of rows) {
+  if (r.leads.new > 0) {
+    alerts.push({
+      tone: 'amber',
+      title: `${r.leads.new} new lead${r.leads.new === 1 ? '' : 's'} on ${r.name}`,
+      sub: 'Captured by the site’s forms — waiting for first contact.',
+      href: `/sites/${r.slug}/leads`,
+      action: 'Open leads →',
+    });
+  }
+}
+
+const tags = Array.from(new Set(stored.flatMap((s) => s.tags ?? []))).sort((a, b) =>
+  a.localeCompare(b),
+);
+
+const hasAnyCapture = totalLeads.total > 0 || rows.some((r) => r.orders.count > 0);
+---
+
+<FleetLayout
+  title="Business HQ · Website HQ"
+  siteCount={stored.length}
+  tags={tags}
+  siteOptions={stored.map((s) => ({ slug: s.slug, name: s.name }))}
+  active="business"
+>
+  <header class="topbar">
+    <div>
+      <div class="crumb">Business HQ</div>
+      <h1>
+        Fleet business
+        <span class="sub">
+          {rows.length} {rows.length === 1 ? 'site' : 'sites'} · orders &amp; revenue over the last
+          {' '}{REVENUE_WINDOW_DAYS} days
+        </span>
+      </h1>
+    </div>
+  </header>
+
+  {rows.length === 0 ? (
+    <p class="empty-state">
+      No sites yet — <a href="/sites/new">add your first site</a> to see business numbers here.
+    </p>
+  ) : (
+    <div class="cols">
+      <main>
+        <div class="kpis">
+          <div class="kpi">
+            <div class="label">Leads (all time)</div>
+            <div class="value">{totalLeads.total.toLocaleString('en-US')}</div>
+            <div class="delta">
+              {totalLeads.total === 0
+                ? 'none captured yet'
+                : `${totalLeads.new} new · ${totalLeads.contacted} contacted · ${totalLeads.closed} closed`}
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="label">Orders · {REVENUE_WINDOW_DAYS}d</div>
+            <div class="value">{totalOrders.toLocaleString('en-US')}</div>
+            <div class="delta">{totalOrders === 0 ? 'none in the window' : 'captured via site checkouts'}</div>
+          </div>
+          <div class="kpi">
+            <div class="label">Revenue · {REVENUE_WINDOW_DAYS}d</div>
+            <div class="value rev">{formatRevenue(totalRevenue)}</div>
+            <div class="delta">per currency, cancelled orders excluded</div>
+          </div>
+          <div class="kpi">
+            <div class="label">Requests/day</div>
+            <div class="value">
+              {sitesWithAnalytics.length > 0 ? totalReqPerDay.toLocaleString('en-US') : '—'}
+            </div>
+            <div class="delta">
+              {sitesWithAnalytics.length > 0
+                ? `7-day avg, cached · across ${sitesWithAnalytics.length} of ${rows.length} sites with analytics`
+                : 'no cached analytics yet'}
+            </div>
+          </div>
+          <div class="kpi">
+            <div class="label">Deploy health</div>
+            <div class="value">{deployed}/{rows.length}</div>
+            <div class="delta">
+              live{failing > 0 ? ` · ${failing} failing` : ''}{building > 0 ? ` · ${building} in progress` : ''}
+            </div>
+          </div>
+        </div>
+
+        {!hasAnyCapture && (
+          <div class="wire-note" role="status">
+            No leads or orders captured yet — wire your sites' forms to the HQ capture
+            endpoints (per-site ingest secret under
+            {' '}<a href={rows[0] ? `/sites/${rows[0].slug}/settings` : '/settings'}>site settings</a>).
+          </div>
+        )}
+
+        <section class="panel">
+          <h2>
+            Per-site breakdown
+            <span>leads all-time · orders/revenue last {REVENUE_WINDOW_DAYS}d · requests cached 7-day avg</span>
+          </h2>
+          <table>
+            <thead>
+              <tr>
+                <th>Site</th>
+                <th class="r">Leads</th>
+                <th class="r">new / contacted / closed</th>
+                <th class="r">Orders {REVENUE_WINDOW_DAYS}d</th>
+                <th class="r">Revenue {REVENUE_WINDOW_DAYS}d</th>
+                <th class="r">Req/day</th>
+                <th class="r">Deploy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr>
+                  <td>
+                    <a class="site" href={`/sites/${r.slug}`}>
+                      <span class={`dot ${r.status}`}></span>
+                      {r.name}
+                    </a>
+                    {r.url && <span class="url">{r.url.replace(/^https?:\/\//, '')}</span>}
+                  </td>
+                  <td class="r">
+                    <a class="cell-link" href={`/sites/${r.slug}/leads`}>{r.leads.total}</a>
+                  </td>
+                  <td class="r split">
+                    {r.leads.total > 0 ? `${r.leads.new} / ${r.leads.contacted} / ${r.leads.closed}` : '—'}
+                  </td>
+                  <td class="r">
+                    <a class="cell-link" href={`/sites/${r.slug}/orders`}>{r.orders.count}</a>
+                    {r.orders.cancelled > 0 && <span class="note"> ({r.orders.cancelled} cancelled)</span>}
+                  </td>
+                  <td class="r rev">{formatRevenue(r.orders.revenue)}</td>
+                  <td class="r">
+                    {r.reqPerDay !== null ? (
+                      <a class="cell-link" href={`/sites/${r.slug}/analytics`}>
+                        {r.reqPerDay.toLocaleString('en-US')}
+                      </a>
+                    ) : (
+                      <span class="note" title={r.reqNote ?? undefined}>{r.reqNote}</span>
+                    )}
+                  </td>
+                  <td class="r">
+                    <a class="cell-link" href={`/sites/${r.slug}/deploys`}>
+                      {r.deployStatus ?? 'no CF project'}
+                    </a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </main>
+
+      <aside class="rail">
+        <div class="panel rail-panel">
+          <div class="group"><span>Needs action</span><span>{alerts.length}</span></div>
+          {alerts.length === 0 ? (
+            <p class="rail-empty">Nothing needs action — no failed deploys, no unhandled new leads.</p>
+          ) : (
+            alerts.map((a) => (
+              <div class={`item alert-${a.tone}`}>
+                <div class={`ic ${a.tone}`}>!</div>
+                <div>
+                  <div class="t">{a.title}</div>
+                  <div class="s">{a.sub}</div>
+                  <a class="act" href={a.href}>{a.action}</a>
+                </div>
+              </div>
+            ))
+          )}
+
+          <div class="divider"></div>
+          <div class="group"><span>Sources</span></div>
+          <p class="rail-note">
+            Leads &amp; orders: captured by the sites' own forms via the HQ ingest API (KV).
+            Requests: Cloudflare Workers analytics, cached on fleet refresh.
+            Deploy status: stored Cloudflare snapshots.
+            Nothing on this screen is estimated or invented.
+          </p>
+        </div>
+      </aside>
+    </div>
+  )}
+</FleetLayout>
+
+<style>
+  .topbar { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 24px; }
+  .crumb { color: var(--ax-text-3); font-size: 12.5px; margin-bottom: 2px; }
+  .topbar h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+  .topbar h1 .sub { color: var(--ax-text-3); font-size: 13px; font-weight: 400; margin-left: 8px; }
+
+  .empty-state { color: var(--ax-text-3); padding: 40px 0; font-size: 14px; }
+  .empty-state a { color: var(--ax-info); }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .kpi {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 14px 16px 12px;
+  }
+  .kpi .label { color: var(--ax-text-2); font-size: 13px; }
+  .kpi .value { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin-top: 6px; }
+  .kpi .value.rev { font-size: 17px; line-height: 1.3; }
+  .kpi .delta { font-size: 12px; color: var(--ax-text-3); margin-top: 4px; line-height: 1.4; }
+
+  .wire-note {
+    background: var(--ax-warning-muted);
+    border: 1px solid #f1dc8a;
+    color: var(--ax-on-warning);
+    border-radius: var(--ax-r-box);
+    padding: 10px 14px;
+    font-size: 13px;
+    margin-bottom: 16px;
+    line-height: 1.5;
+  }
+  .wire-note a { color: inherit; font-weight: 600; }
+
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .panel h2 {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .panel h2 span { color: var(--ax-text-3); font-weight: 400; font-size: 12px; text-align: right; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th {
+    text-align: left;
+    color: var(--ax-text-3);
+    font-weight: 500;
+    font-size: 12px;
+    padding: 0 8px 10px 0;
+    border-bottom: 1px solid var(--ax-border);
+  }
+  td { padding: 11px 8px 11px 0; border-bottom: 1px solid var(--ax-border); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  th.r, td.r { text-align: right; }
+  td .site {
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ax-text);
+    text-decoration: none;
+  }
+  td .site:hover { text-decoration: underline; }
+  td .url { display: block; color: var(--ax-text-3); font-size: 12px; margin: 2px 0 0 16px; }
+  td.split { color: var(--ax-text-2); font-size: 12.5px; white-space: nowrap; }
+  td.rev { white-space: nowrap; }
+  .cell-link { color: var(--ax-text); text-decoration: none; font-weight: 500; }
+  .cell-link:hover { color: var(--ax-info); text-decoration: underline; }
+  .note { color: var(--ax-text-3); font-size: 12px; }
+
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+  .dot.healthy { background: var(--ax-success); }
+  .dot.warning { background: #e6b400; }
+  .dot.down { background: var(--ax-error); }
+  .dot.none { background: var(--ax-border-em, #c9c9c9); }
+
+  .rail { position: sticky; top: 20px; }
+  .rail-panel { padding: 16px; }
+  .group {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--ax-text-3);
+    margin: 4px 0 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .item {
+    display: flex;
+    gap: 10px;
+    padding: 11px 12px;
+    border-radius: var(--ax-r-el);
+    margin-bottom: 8px;
+    border: 1px solid var(--ax-border);
+  }
+  .item.alert-red { background: var(--ax-error-muted); border-color: #f5c9cc; }
+  .item.alert-amber { background: var(--ax-warning-muted); border-color: #fbe7a1; }
+  .item .ic {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    flex: none;
+    color: #fff;
+  }
+  .ic.red { background: var(--ax-error); }
+  .ic.amber { background: #e6b400; }
+  .ic.blue { background: var(--ax-info); }
+  .item .t { font-weight: 600; font-size: 13px; line-height: 1.35; }
+  .item .s { color: var(--ax-text-2); font-size: 12.5px; margin-top: 2px; line-height: 1.4; }
+  .item .act {
+    display: inline-block;
+    margin-top: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ax-info);
+    text-decoration: none;
+  }
+  .rail-empty, .rail-note { color: var(--ax-text-2); font-size: 12.5px; line-height: 1.55; }
+  .divider { height: 1px; background: var(--ax-border); margin: 14px 0; }
+
+  @media (max-width: 1100px) {
+    .cols { grid-template-columns: 1fr; }
+    .rail { position: static; }
+  }
+</style>

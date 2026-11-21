@@ -21,7 +21,7 @@ import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar
 import { getEnv } from '../../../lib/env';
 import { getSitemapForSite, isPostPage, repoFileUrl } from '../../../lib/sitemap-data';
 import { getContentMeta, type ContentFileMeta } from '../../../lib/content-meta';
-import { editPageHref } from '../../../lib/repo-urls';
+import { editPageHref, builderPageHref } from '../../../lib/repo-urls';
 import type { SitemapPage } from '../../../sitemap/types';
 
 export const prerender = false;
@@ -163,6 +163,9 @@ const openNew = Astro.url.searchParams.get('new') === '1';
                     )}
                   </td>
                   <td class="actions-cell">
+                    {builderPageHref(slug, p.sourceFile) && (
+                      <a class="row-btn" href={builderPageHref(slug, p.sourceFile)}>Builder</a>
+                    )}
                     {editPageHref(slug, p.sourceFile) && (
                       <a class="row-btn" href={editPageHref(slug, p.sourceFile)}>Edit</a>
                     )}
