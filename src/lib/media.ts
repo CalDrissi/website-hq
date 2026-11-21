@@ -112,6 +112,87 @@ export function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`;
 }
 
+/**
+ * Strict name guard for the PUBLIC /m/[slug]/[...key] route: the requested
+ * name must be EXACTLY its own sanitized form (uploads always store sanitized
+ * names). Anything else — path separators, `..`, uppercase, non-allowlisted
+ * extension, encoded tricks — returns null and the route 404s. This pins every
+ * public read inside `sites/<slug>/` with no traversal surface.
+ */
+export function publicMediaName(raw: string): string | null {
+  if (!raw || raw.includes('/') || raw.includes('\\') || raw.includes('..')) return null;
+  const sanitized = sanitizeMediaFilename(raw);
+  return sanitized === raw ? sanitized : null;
+}
+
+/** Public, unauthenticated URL for a site's media object. */
+export function publicMediaUrl(slug: string, name: string): string {
+  return `/m/${encodeURIComponent(slug)}/${encodeURIComponent(name)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Alt text (sidecar JSON in KV: media:alt:<slug> → { "<name>": "<alt>" })
+// ---------------------------------------------------------------------------
+
+export const MEDIA_ALT_MAX_LENGTH = 300;
+
+export function mediaAltKey(slug: string): string {
+  return `media:alt:${slug}`;
+}
+
+export async function readAltTexts(
+  kv: import('@cloudflare/workers-types').KVNamespace | undefined,
+  slug: string,
+): Promise<Record<string, string>> {
+  if (!kv) return {};
+  const raw = await kv.get(mediaAltKey(slug));
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Set (or clear with '') the alt text for one object. Returns the stored
+ * value. Throws on over-long input — the honest cap is on-screen too.
+ */
+export async function setAltText(
+  kv: import('@cloudflare/workers-types').KVNamespace | undefined,
+  slug: string,
+  name: string,
+  alt: string,
+): Promise<string> {
+  if (!kv) throw new Error('Persistence is not configured (no DATA binding).');
+  const clean = (alt ?? '').trim();
+  if (clean.length > MEDIA_ALT_MAX_LENGTH) {
+    throw new Error(`Alt text is too long (max ${MEDIA_ALT_MAX_LENGTH} characters).`);
+  }
+  const all = await readAltTexts(kv, slug);
+  if (clean) all[name] = clean;
+  else delete all[name];
+  await kv.put(mediaAltKey(slug), JSON.stringify(all));
+  return clean;
+}
+
+/** Drop the alt-text entry when the object is deleted (best-effort cleanup). */
+export async function removeAltText(
+  kv: import('@cloudflare/workers-types').KVNamespace | undefined,
+  slug: string,
+  name: string,
+): Promise<void> {
+  if (!kv) return;
+  const all = await readAltTexts(kv, slug);
+  if (name in all) {
+    delete all[name];
+    await kv.put(mediaAltKey(slug), JSON.stringify(all));
+  }
+}
+
 export interface MediaObject {
   /** Filename within the site prefix (the display name). */
   name: string;
@@ -121,6 +202,8 @@ export interface MediaObject {
   uploaded: string; // ISO timestamp
   isImage: boolean;
   ext: string;
+  /** Editable alt text (sidecar KV) — '' when none set. */
+  alt: string;
 }
 
 export type MediaListResult =
@@ -136,6 +219,7 @@ export async function listSiteMedia(env: RuntimeEnv, slug: string): Promise<Medi
   const bucket = env.MEDIA as R2Bucket | undefined;
   if (!bucket) return { ok: false, error: MEDIA_BINDING_ERROR };
   const prefix = mediaPrefix(slug);
+  const alts = await readAltTexts(env.DATA, slug);
   const objects: MediaObject[] = [];
   try {
     let cursor: string | undefined;
@@ -152,6 +236,7 @@ export async function listSiteMedia(env: RuntimeEnv, slug: string): Promise<Medi
           uploaded: o.uploaded instanceof Date ? o.uploaded.toISOString() : String(o.uploaded),
           isImage: isImageFile(name),
           ext: fileExtension(name).toUpperCase(),
+          alt: alts[name] ?? '',
         });
       }
       cursor = page.truncated ? page.cursor : undefined;

@@ -31,8 +31,24 @@
   // probes it live to show deployed/auth state. One Stacki installation edits
   // exactly ONE configured GitHub repo (no per-repo URL scheme).
   "vars": {
-    "STACKI_STUDIO_URL": "https://stacki.virtusoperandi.com"
+    "STACKI_STUDIO_URL": "https://stacki.virtusoperandi.com",
+    // Email alert channel (src/lib/notify-email.ts): the sender domain needs
+    // Email Routing's SENDING config — on this account that's virtusaiagency.com
+    // (proven by the virtus-contact worker; virtusoperandi.com rejects with
+    // "could not find domain config of sending domain"). Recipient must match
+    // the send_email binding's destination_address below.
+    "NOTIFY_EMAIL_FROM": "hq@virtusaiagency.com",
+    "NOTIFY_EMAIL_TO": "hello@virtusoperandi.com"
   },
+
+  // --- Email alerts (Email Routing send_email binding) ---
+  // Used for new-lead + deploy-failure alert emails when enabled in /settings.
+  // The virtusoperandi.com zone has Email Routing (the virtus-contact worker
+  // sends through it). If a deploy ever rejects this binding, /settings shows
+  // the exact "email channel unavailable" reason — never a silent fake.
+  "send_email": [
+    { "name": "NOTIFY_EMAIL", "destination_address": "hello@virtusoperandi.com" }
+  ],
 
   // --- R2 media library ---
   // One bucket for the whole fleet; per-site objects live under the key prefix

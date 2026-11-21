@@ -2,6 +2,7 @@
 // DELETE remove from the HQ roster.
 //
 // Auth: gated by src/middleware.ts like every /api route (401 unauthenticated).
+// DELETE is additionally ADMIN-only (server-side 403 for editors, audited).
 // DELETE is HQ-side only: it removes the KV record (and the cached sitemap) —
 // the Git repo and the Cloudflare project are never touched.
 import type { APIRoute } from 'astro';
@@ -14,6 +15,10 @@ import {
 } from '../../../../lib/store';
 import { sitemapCacheKey } from '../../../../lib/sitemap-data';
 import { contentMetaCacheKey } from '../../../../lib/content-meta';
+import { SESSION_COOKIE } from '../../../../lib/auth';
+import { actorFromContext, requireAdmin } from '../../../../lib/auth/actor';
+import { appendAudit } from '../../../../lib/audit';
+import { addNotification } from '../../../../lib/notifications';
 
 export const prerender = false;
 
@@ -31,7 +36,7 @@ export const GET: APIRoute = async ({ params }) => {
   return json({ site });
 };
 
-export const PATCH: APIRoute = async ({ params, request }) => {
+export const PATCH: APIRoute = async ({ params, request, cookies }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
 
@@ -60,7 +65,20 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
 
   try {
+    const before = await getSiteBySlug(env.DATA, slug);
     const site = await updateSiteBySlug(env.DATA, slug, patch);
+    if (patch.name !== undefined && before && before.name !== site.name) {
+      try {
+        const actor = await actorFromContext(env, cookies);
+        await appendAudit(env.DATA, {
+          actor: actor?.username ?? 'unknown',
+          action: 'site.rename',
+          target: slug,
+          siteSlug: slug,
+          detail: `"${before.name}" → "${site.name}"`,
+        });
+      } catch { /* best-effort */ }
+    }
     return json({ ok: true, site });
   } catch (err) {
     if (err instanceof StoreError) {
@@ -70,10 +88,29 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   }
 };
 
-export const DELETE: APIRoute = async ({ params }) => {
+export const DELETE: APIRoute = async ({ params, cookies }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
 
+  // Site delete is ADMIN-only — server-side, with the blocked attempt audited.
+  const guard = await requireAdmin(env, cookies.get(SESSION_COOKIE)?.value, 'deleting a site');
+  if (!guard.ok) {
+    if (guard.actor) {
+      try {
+        await appendAudit(env.DATA, {
+          actor: guard.actor.username,
+          action: 'site.delete',
+          target: slug,
+          siteSlug: slug,
+          detail: 'denied: admin role required',
+          blocked: true,
+        });
+      } catch { /* best-effort */ }
+    }
+    return guard.response;
+  }
+
+  const site = await getSiteBySlug(env.DATA, slug);
   try {
     await deleteSiteBySlug(env.DATA, slug);
   } catch (err) {
@@ -90,6 +127,21 @@ export const DELETE: APIRoute = async ({ params }) => {
   } catch {
     /* cache cleanup is best-effort */
   }
+
+  try {
+    await appendAudit(env.DATA, {
+      actor: guard.actor.username,
+      action: 'site.delete',
+      target: slug,
+      siteSlug: slug,
+      ...(site ? { detail: `"${site.name}" removed from the roster` } : {}),
+    });
+    await addNotification(env.DATA, {
+      type: 'site-deleted',
+      siteSlug: slug,
+      message: `Site "${site?.name ?? slug}" deleted by ${guard.actor.username}.`,
+    });
+  } catch { /* best-effort */ }
 
   return json({ ok: true });
 };

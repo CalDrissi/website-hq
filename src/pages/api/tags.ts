@@ -4,6 +4,8 @@
 import type { APIRoute } from 'astro';
 import { addTag, listTags, removeTag, StoreError } from '../../lib/store';
 import { getEnv } from '../../lib/env';
+import { actorFromContext } from '../../lib/auth/actor';
+import { appendAudit } from '../../lib/audit';
 
 export const prerender = false;
 
@@ -20,7 +22,7 @@ export const GET: APIRoute = async () => {
   return json({ tags });
 };
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
   const env = await getEnv();
   let slug = '';
   let tag = '';
@@ -44,6 +46,15 @@ export const POST: APIRoute = async ({ request }) => {
 
   try {
     const site = await addTag(env.DATA, slug, tag);
+    try {
+      const actor = await actorFromContext(env, cookies);
+      await appendAudit(env.DATA, {
+        actor: actor?.username ?? 'unknown',
+        action: 'tag.add',
+        target: tag,
+        siteSlug: slug,
+      });
+    } catch { /* best-effort */ }
     if (wantsJson) return json({ ok: true, site }, 201);
     return new Response(null, { status: 302, headers: { Location: '/' } });
   } catch (err) {
@@ -56,7 +67,7 @@ export const POST: APIRoute = async ({ request }) => {
   }
 };
 
-export const DELETE: APIRoute = async ({ request }) => {
+export const DELETE: APIRoute = async ({ request, cookies }) => {
   const env = await getEnv();
 
   let slug: string | undefined;
@@ -71,6 +82,15 @@ export const DELETE: APIRoute = async ({ request }) => {
 
   try {
     await removeTag(env.DATA, slug, tag);
+    try {
+      const actor = await actorFromContext(env, cookies);
+      await appendAudit(env.DATA, {
+        actor: actor?.username ?? 'unknown',
+        action: 'tag.remove',
+        target: tag,
+        ...(slug ? { siteSlug: slug } : { detail: 'removed fleet-wide' }),
+      });
+    } catch { /* best-effort */ }
     return json({ ok: true });
   } catch (err) {
     const message = err instanceof StoreError ? err.message : 'Failed to remove tag.';

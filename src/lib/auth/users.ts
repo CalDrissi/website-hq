@@ -19,6 +19,15 @@ const USERS_KEY = 'users';
 /** PBKDF2 iteration count — Cloudflare Workers caps subtle PBKDF2 at 100k. */
 export const PBKDF2_ITERATIONS = 100_000;
 
+/**
+ * Roles: admins can do everything; editors get full content/media work but no
+ * app settings, no site delete, no secret rotation, no user management — all
+ * enforced SERVER-SIDE in the API routes. Users stored before roles existed
+ * (no `role` field) count as admins: they had full access when created.
+ */
+export const USER_ROLES = ['admin', 'editor'] as const;
+export type UserRole = (typeof USER_ROLES)[number];
+
 export interface StoredUser {
   username: string;
   /** Hash algorithm tag, for future migrations. */
@@ -29,12 +38,20 @@ export interface StoredUser {
   /** Derived key (base64, 32 bytes). */
   hashB64: string;
   createdAt: string;
+  /** Missing on pre-role users → treated as 'admin' (grandfathered). */
+  role?: UserRole;
 }
 
 /** Public shape returned to the UI — never the hash or salt. */
 export interface UserInfo {
   username: string;
   createdAt: string;
+  role: UserRole;
+}
+
+/** Effective role of a stored user (pre-role records are admins). */
+export function roleOf(user: Pick<StoredUser, 'role'>): UserRole {
+  return user.role === 'editor' ? 'editor' : 'admin';
 }
 
 export class UsersError extends Error {
@@ -111,13 +128,30 @@ async function writeUsers(kv: KVNamespace, users: StoredUser[]): Promise<void> {
 export async function listUsers(kv: KVNamespace | undefined): Promise<UserInfo[]> {
   const users = await readUsers(kv);
   return users
-    .map((u) => ({ username: u.username, createdAt: u.createdAt }))
+    .map((u) => ({ username: u.username, createdAt: u.createdAt, role: roleOf(u) }))
     .sort((a, b) => a.username.localeCompare(b.username));
+}
+
+/**
+ * Effective role of a KV user by username (case-insensitive). Null when no
+ * such user exists. The env-secret fallback admin is resolved by the caller.
+ */
+export async function getUserRole(
+  kv: KVNamespace | undefined,
+  username: string,
+): Promise<UserRole | null> {
+  const name = (username ?? '').trim().toLowerCase();
+  if (!name) return null;
+  const users = await readUsers(kv);
+  const user = users.find((u) => u.username.toLowerCase() === name);
+  return user ? roleOf(user) : null;
 }
 
 export interface AddUserOptions {
   /** The env-secret admin username (reserved — a KV user may not shadow it). */
   reservedUsername?: string;
+  /** Role for the new user. Defaults to 'editor' (least privilege). */
+  role?: UserRole;
 }
 
 /** Add a user. Validates username/password; rejects duplicates (case-insensitive). */
@@ -141,15 +175,65 @@ export async function addUser(
   if (reserved && name.toLowerCase() === reserved) {
     throw new UsersError('That username is reserved for the built-in admin (Worker secret).', 409);
   }
+  const role: UserRole = opts.role ?? 'editor';
+  if (!(USER_ROLES as readonly string[]).includes(role)) {
+    throw new UsersError(`Role must be ${USER_ROLES.join(' or ')}.`);
+  }
   const users = await readUsers(kv);
   if (users.some((u) => u.username.toLowerCase() === name.toLowerCase())) {
     throw new UsersError(`User "${name}" already exists.`, 409);
   }
   const hashed = await hashPassword(password);
-  const user: StoredUser = { username: name, ...hashed, createdAt: new Date().toISOString() };
+  const user: StoredUser = {
+    username: name,
+    ...hashed,
+    createdAt: new Date().toISOString(),
+    role,
+  };
   users.push(user);
   await writeUsers(kv, users);
-  return { username: user.username, createdAt: user.createdAt };
+  return { username: user.username, createdAt: user.createdAt, role };
+}
+
+export interface SetRoleOptions {
+  /** True when AUTH_USERNAME/AUTH_PASSWORD Worker secrets are configured (the
+   * env fallback is always an admin, so it counts toward "last admin"). */
+  envFallbackConfigured: boolean;
+}
+
+/**
+ * Change a user's role. Guard: you cannot demote the LAST admin — at least one
+ * admin (a KV admin or the env-secret fallback) must remain, or nobody could
+ * manage users/settings anymore.
+ */
+export async function setUserRole(
+  kv: KVNamespace | undefined,
+  username: string,
+  role: UserRole,
+  opts: SetRoleOptions,
+): Promise<UserInfo> {
+  if (!kv) throw new UsersError('Persistence is not configured (no DATA binding).', 500);
+  if (!(USER_ROLES as readonly string[]).includes(role)) {
+    throw new UsersError(`Role must be ${USER_ROLES.join(' or ')}.`);
+  }
+  const name = (username ?? '').trim();
+  const users = await readUsers(kv);
+  const user = users.find((u) => u.username.toLowerCase() === name.toLowerCase());
+  if (!user) throw new UsersError(`User "${name}" not found.`, 404);
+
+  if (role === 'editor' && roleOf(user) === 'admin') {
+    const otherAdmins = users.filter((u) => u !== user && roleOf(u) === 'admin').length;
+    if (otherAdmins === 0 && !opts.envFallbackConfigured) {
+      throw new UsersError(
+        "You can't demote the last admin — at least one admin must remain to manage users and settings.",
+        409,
+      );
+    }
+  }
+
+  user.role = role;
+  await writeUsers(kv, users);
+  return { username: user.username, createdAt: user.createdAt, role };
 }
 
 export interface RemoveUserOptions {
@@ -176,6 +260,16 @@ export async function removeUser(
   if (users.length === 1 && !opts.envFallbackConfigured) {
     throw new UsersError(
       "You can't remove the last user — there is no Worker-secret admin fallback, so the app would be locked out.",
+      409,
+    );
+  }
+  if (
+    roleOf(users[idx]) === 'admin' &&
+    !opts.envFallbackConfigured &&
+    users.filter((u, i) => i !== idx && roleOf(u) === 'admin').length === 0
+  ) {
+    throw new UsersError(
+      "You can't remove the last admin — at least one admin must remain to manage users and settings.",
       409,
     );
   }

@@ -8,6 +8,8 @@ import { getEnv } from '../../../../lib/env';
 import { getSiteBySlug, setCloudflareStatus, StoreError } from '../../../../lib/store';
 import { resolveCloudflareAuth } from '../../../../lib/connections';
 import { connectCloudflareProject } from '../../../../cloudflare/project';
+import { addNotification, isFailureTransition } from '../../../../lib/notifications';
+import { maybeSendAlertEmail } from '../../../../lib/notify-email';
 
 export const prerender = false;
 
@@ -46,6 +48,24 @@ export const POST: APIRoute = async ({ params }) => {
       result.project.status,
       result.project.latestDeployAt,
     );
+    // Real-event hook: transition INTO failure → notification + email alert.
+    if (isFailureTransition(previous, result.project.status)) {
+      try {
+        await addNotification(env.DATA, {
+          type: 'deploy-failed',
+          siteSlug: slug,
+          message: `Deploy failed for ${site.name}: Cloudflare reports "${result.project.status}" (was "${previous}").`,
+        });
+        await maybeSendAlertEmail(
+          env,
+          `Deploy failed — ${site.name}`,
+          `Cloudflare reports deploy status "${result.project.status}" for ${site.name} (${slug}).\n\n` +
+            `Previous status: ${previous}\n\nView it in Website HQ → /sites/${slug}/deploys`,
+        );
+      } catch {
+        /* best-effort */
+      }
+    }
     return json({
       ok: true,
       status: result.project.status,

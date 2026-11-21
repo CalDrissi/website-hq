@@ -17,6 +17,8 @@ import {
 import { resolveCloudflareAuth } from './connections';
 import { connectCloudflareProject } from '../cloudflare/project';
 import { getWorkerAnalytics } from './analytics';
+import { addNotification, isFailureTransition } from './notifications';
+import { maybeSendAlertEmail } from './notify-email';
 
 export const STATUS_STALE_AFTER_MS = 10 * 60 * 1000; // 10 min
 export const STATUS_REFRESH_MAX_SITES = 5;
@@ -136,6 +138,31 @@ export async function refreshStaleStatuses(env: RuntimeEnv): Promise<number> {
 
   const updates = results.filter((r): r is NonNullable<typeof r> => r !== null);
   await setCloudflareStatuses(env.DATA, updates);
+
+  // Real-event hook: a snapshot that TRANSITIONED into failure raises an in-app
+  // notification + (opt-in) email alert. Repeated failure snapshots don't
+  // re-notify; hook failures never break the refresh.
+  for (const u of updates) {
+    const site = sites.find((s) => s.slug === u.slug);
+    if (!site || !isFailureTransition(site.cloudflare?.status, u.status)) continue;
+    try {
+      await addNotification(env.DATA, {
+        type: 'deploy-failed',
+        siteSlug: u.slug,
+        message: `Deploy failed for ${site.name}: Cloudflare reports "${u.status}" (was "${site.cloudflare?.status ?? 'unknown'}").`,
+      });
+      await maybeSendAlertEmail(
+        env,
+        `Deploy failed — ${site.name}`,
+        `Cloudflare reports deploy status "${u.status}" for ${site.name} (${u.slug}).\n\n` +
+          `Previous status: ${site.cloudflare?.status ?? 'unknown'}\n` +
+          `Checked at: ${u.fetchedAt}\n\nView it in Website HQ → /sites/${u.slug}/deploys`,
+      );
+    } catch {
+      /* best-effort */
+    }
+  }
+
   return updates.length;
 }
 

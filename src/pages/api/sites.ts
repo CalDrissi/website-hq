@@ -9,6 +9,9 @@
 import type { APIRoute } from 'astro';
 import { listSites, createConnectedSite, StoreError } from '../../lib/store';
 import { getEnv } from '../../lib/env';
+import { actorFromContext } from '../../lib/auth/actor';
+import { appendAudit } from '../../lib/audit';
+import { addNotification } from '../../lib/notifications';
 import {
   resolveGitHubAuth,
   resolveGitLabAuth,
@@ -49,7 +52,7 @@ function normalizeSiteUrl(input: string): string {
   return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
 }
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
   const env = await getEnv();
 
   const ct = request.headers.get('content-type') ?? '';
@@ -140,6 +143,21 @@ export const POST: APIRoute = async ({ request }) => {
         lastDeployAt: cfResult.project.latestDeployAt,
       },
     });
+    try {
+      const actor = await actorFromContext(env, cookies);
+      await appendAudit(env.DATA, {
+        actor: actor?.username ?? 'unknown',
+        action: 'site.create',
+        target: site.slug,
+        siteSlug: site.slug,
+        detail: `${repoResult.repo.fullName} + CF ${cfResult.project.kind} ${cfResult.project.name}`,
+      });
+      await addNotification(env.DATA, {
+        type: 'site-created',
+        siteSlug: site.slug,
+        message: `Site "${site.name}" created by ${actor?.username ?? 'unknown'}.`,
+      });
+    } catch { /* best-effort */ }
     return json({ ok: true, site }, 201);
   } catch (err) {
     const message = err instanceof StoreError ? err.message : 'Failed to create site.';

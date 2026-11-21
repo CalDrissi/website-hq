@@ -39,8 +39,41 @@ import { setContentStatus, getContentStatus, setFrontmatterField } from '../../.
 import { sitemapCacheKey } from '../../../../lib/sitemap-data';
 import { contentMetaCacheKey } from '../../../../lib/content-meta';
 import { repoFileUrl, repoCommitUrl } from '../../../../lib/repo-urls';
+import { actorFromContext } from '../../../../lib/auth/actor';
+import { appendAudit, type AuditAction } from '../../../../lib/audit';
+import type { APIContext } from 'astro';
 
 export const prerender = false;
+
+/**
+ * Audit every commit ATTEMPT — successes with the short sha, failures with the
+ * provider's reason; a provider 403 (read-only token) is noted as blocked.
+ * Best-effort: can never break the commit path.
+ */
+async function auditCommitAttempt(
+  env: RuntimeEnv,
+  cookies: APIContext['cookies'],
+  slug: string,
+  action: AuditAction,
+  path: string,
+  outcome: { ok: true; shortId?: string; commitId?: string } | { ok: false; status: number; error: string },
+): Promise<void> {
+  try {
+    const actor = await actorFromContext(env, cookies);
+    await appendAudit(env.DATA, {
+      actor: actor?.username ?? 'unknown',
+      action,
+      target: path,
+      siteSlug: slug,
+      detail: outcome.ok
+        ? `commit ${outcome.shortId ?? outcome.commitId?.slice(0, 8) ?? 'ok'}`
+        : `failed (HTTP ${outcome.status}): ${outcome.error}`,
+      blocked: !outcome.ok && outcome.status === 403,
+    });
+  } catch {
+    /* audit is best-effort */
+  }
+}
 
 /** Honest cap for in-repo binary asset uploads (base64 payloads). */
 export const UPLOAD_MAX_BYTES = 100 * 1024;
@@ -108,7 +141,7 @@ export const GET: APIRoute = async ({ params, url }) => {
   });
 };
 
-export const PUT: APIRoute = async ({ params, request }) => {
+export const PUT: APIRoute = async ({ params, request, cookies }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
   const site = await getSiteBySlug(env.DATA, slug);
@@ -183,13 +216,14 @@ export const PUT: APIRoute = async ({ params, request }) => {
     base64,
     message,
   });
+  await auditCommitAttempt(env, cookies, slug, create ? 'content.create' : 'content.commit', path, result);
   if (!result.ok) {
     return json({ error: result.error, conflict: result.conflict === true }, result.status);
   }
   return afterCommit(env, site, slug, result);
 };
 
-export const PATCH: APIRoute = async ({ params, request }) => {
+export const PATCH: APIRoute = async ({ params, request, cookies }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
   const site = await getSiteBySlug(env.DATA, slug);
@@ -237,6 +271,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     baseRef: file.file.baseRef,
     message: commitMessageFor(path, verb),
   });
+  await auditCommitAttempt(env, cookies, slug, 'content.commit', `${path} (${verb})`, result);
   if (!result.ok) {
     return json({ error: result.error, conflict: result.conflict === true }, result.status);
   }
@@ -246,7 +281,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   return json({ ...data, status });
 };
 
-export const DELETE: APIRoute = async ({ params, request }) => {
+export const DELETE: APIRoute = async ({ params, request, cookies }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
   const site = await getSiteBySlug(env.DATA, slug);
@@ -275,6 +310,7 @@ export const DELETE: APIRoute = async ({ params, request }) => {
   }
 
   const result = await deleteRepoFile(env, site, { path, baseRef });
+  await auditCommitAttempt(env, cookies, slug, 'content.delete', path, result);
   if (!result.ok) {
     return json({ error: result.error, conflict: result.conflict === true }, result.status);
   }

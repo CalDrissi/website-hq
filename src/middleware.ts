@@ -1,38 +1,15 @@
 // Website HQ — auth gate middleware.
 //
 // Protects every app route. Unauthenticated requests to protected routes are
-// redirected to /login (browsers) or get 401 (API). Public: /login, the login
-// API, and true static assets (explicit allowlist) only.
+// redirected to /login (browsers) or get 401 (API). The public surface is an
+// explicit allowlist (src/lib/public-paths.ts): /login + login API, true
+// static assets, the per-site ingest endpoints, and the read-only public
+// media route /m/<slug>/<filename>.
 
 import { defineMiddleware } from 'astro:middleware';
 import { SESSION_COOKIE, validateSession } from './lib/auth';
 import { getEnv } from './lib/env';
-
-// Paths that must stay reachable without a session.
-const PUBLIC_PATHS = new Set<string>([
-  '/login',
-  '/api/login',
-  '/favicon.ico',
-  '/favicon.svg',
-  '/robots.txt',
-]);
-
-// The ONLY unauthenticated API surface: the per-site lead/order ingest
-// endpoints managed sites POST into. Explicit path shape — exactly
-// /api/public/<slug>/lead or /order, nothing else under /api. Writes are
-// still gated by the per-site ingest secret inside the handler.
-const PUBLIC_INGEST_RE = /^\/api\/public\/[a-z0-9-]{1,64}\/(?:lead|order)$/;
-
-function isPublic(pathname: string): boolean {
-  if (PUBLIC_PATHS.has(pathname)) return true;
-  if (PUBLIC_INGEST_RE.test(pathname)) return true;
-  // True static assets only — an explicit allowlist of asset prefixes. Never
-  // exempt by file extension: that would leave dynamic endpoints with asset-ish
-  // suffixes (e.g. /api/sites/x/sitemap.json) publicly readable.
-  if (pathname.startsWith('/_astro/')) return true;
-  if (pathname.startsWith('/_image')) return true; // astro image endpoint
-  return false;
-}
+import { isPublic } from './lib/public-paths';
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const { cookies, url } = context;

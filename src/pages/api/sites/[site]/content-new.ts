@@ -19,6 +19,8 @@ import { newPagePath, newPostPath, type NewPathResult } from '../../../../lib/co
 import { getSitemapForSite, isPostPage, listRepoTree, sitemapCacheKey } from '../../../../lib/sitemap-data';
 import { contentMetaCacheKey } from '../../../../lib/content-meta';
 import { repoCommitUrl } from '../../../../lib/repo-urls';
+import { actorFromContext } from '../../../../lib/auth/actor';
+import { appendAudit } from '../../../../lib/audit';
 
 export const prerender = false;
 
@@ -69,7 +71,7 @@ export const GET: APIRoute = async ({ params, url }) => {
   return json({ ok: true, path: resolved.path, branch: site.repo.branch });
 };
 
-export const POST: APIRoute = async ({ params, request }) => {
+export const POST: APIRoute = async ({ params, request, cookies }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
   const site = await getSiteBySlug(env.DATA, slug);
@@ -111,6 +113,20 @@ export const POST: APIRoute = async ({ params, request }) => {
     create: true,
     message: `add(${resolved.path}): new ${kind} via Website HQ`,
   });
+  // Audit the commit ATTEMPT (success or failure; provider 403 = blocked).
+  try {
+    const actor = await actorFromContext(env, cookies);
+    await appendAudit(env.DATA, {
+      actor: actor?.username ?? 'unknown',
+      action: 'content.create',
+      target: resolved.path,
+      siteSlug: slug,
+      detail: result.ok
+        ? `new ${kind} — commit ${result.shortId ?? result.commitId?.slice(0, 8) ?? 'ok'}`
+        : `failed (HTTP ${result.status}): ${result.error}`,
+      blocked: !result.ok && result.status === 403,
+    });
+  } catch { /* best-effort */ }
   if (!result.ok) {
     return json({ error: result.error, conflict: result.conflict === true }, result.status);
   }

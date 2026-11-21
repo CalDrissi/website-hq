@@ -4,6 +4,10 @@
 // screen renders standalone. On merge, re-slot the fleet overview into the real
 // shell and delete this file.
 import '../styles/tokens.css';
+import { getEnv } from '../lib/env';
+import { listNotifications, unreadCount } from '../lib/notifications';
+import { resolveActor } from '../lib/auth/actor';
+import { SESSION_COOKIE } from '../lib/auth';
 
 interface Props {
   title?: string;
@@ -12,7 +16,7 @@ interface Props {
   /** Roster (slug + name) for the sidebar add-tag dialog's site picker. */
   siteOptions?: Array<{ slug: string; name: string }>;
   /** Which sidebar nav entry is active. */
-  active?: 'sites' | 'business' | 'settings';
+  active?: 'sites' | 'business' | 'notifications' | 'settings';
 }
 
 const {
@@ -22,6 +26,19 @@ const {
   siteOptions = [],
   active = 'sites',
 } = Astro.props;
+
+// Real unread-notification count + the session's role (Settings is admin-only;
+// the link is hidden for editors — the PAGE and APIs enforce it server-side).
+let unread = 0;
+let isAdmin = true;
+try {
+  const env = await getEnv();
+  unread = unreadCount(await listNotifications(env.DATA));
+  const actor = await resolveActor(env, Astro.cookies.get(SESSION_COOKIE)?.value);
+  if (actor) isAdmin = actor.role === 'admin';
+} catch {
+  /* dev/build without bindings — render without a count */
+}
 ---
 
 <!doctype html>
@@ -47,9 +64,22 @@ const {
           <a href="/business" class:list={[{ active: active === 'business' }]} aria-current={active === 'business' ? 'page' : undefined}>
             Business HQ
           </a>
-          <a href="/settings" class:list={[{ active: active === 'settings' }]} aria-current={active === 'settings' ? 'page' : undefined}>
-            Settings
+          <a
+            href="/notifications"
+            class:list={[{ active: active === 'notifications' }]}
+            aria-current={active === 'notifications' ? 'page' : undefined}
+          >
+            <svg class="bell" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M8 2a4 4 0 0 0-4 4v2.5L2.8 11h10.4L12 8.5V6a4 4 0 0 0-4-4z"/><path d="M6.6 13a1.5 1.5 0 0 0 2.8 0"/>
+            </svg>
+            Notifications
+            {unread > 0 && <span class="unread" title={`${unread} unread`}>{unread}</span>}
           </a>
+          {isAdmin && (
+            <a href="/settings" class:list={[{ active: active === 'settings' }]} aria-current={active === 'settings' ? 'page' : undefined}>
+              Settings
+            </a>
+          )}
         </nav>
         <div class="side-label">Tags <button type="button" class="add" id="add-tag-side" title="Add a tag to a site" aria-label="Add a tag to a site">+</button></div>
         <nav class="side">
@@ -229,6 +259,17 @@ const {
     box-shadow: 0 0 0 1px var(--ax-border), 0 1px 2px rgba(0, 0, 0, .05);
   }
   .side a .n { margin-left: auto; color: var(--ax-text-3); font-size: 12px; }
+  .side a .bell { width: 14px; height: 14px; flex: none; margin-right: -4px; }
+  .side a .unread {
+    margin-left: auto;
+    background: var(--ax-error, #c9303a);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    border-radius: 9999px;
+    padding: 1px 7px;
+    line-height: 1.5;
+  }
   .tag {
     width: 9px;
     height: 9px;

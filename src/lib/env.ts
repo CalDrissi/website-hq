@@ -35,6 +35,16 @@ export interface RuntimeEnv {
    * `<url>/studio` live to report deployed/auth state — never faked.
    */
   STACKI_STUDIO_URL?: string;
+  /**
+   * Email Routing send_email binding (wrangler.jsonc) for notification alert
+   * emails. Missing at runtime → the email channel honestly reports itself
+   * unavailable in /settings (src/lib/notify-email.ts).
+   */
+  NOTIFY_EMAIL?: { send(message: unknown): Promise<void> };
+  /** Alert sender address (wrangler var; must be on an Email-Routing zone). */
+  NOTIFY_EMAIL_FROM?: string;
+  /** Alert recipient (must match the binding's destination_address). */
+  NOTIFY_EMAIL_TO?: string;
 }
 
 export async function getEnv(): Promise<RuntimeEnv> {

@@ -16,16 +16,67 @@ import { loadSitesFromKV } from '../data/sites';
 import { readConnections } from '../lib/connections';
 import { SESSION_COOKIE, getSessionUsername } from '../lib/auth';
 import { listUsers } from '../lib/auth/users';
+import { resolveActor, adminOnlyMessage } from '../lib/auth/actor';
+import { listAudit, MAX_AUDIT_ENTRIES } from '../lib/audit';
+import {
+  readEmailSettings,
+  readLastEmailAttempt,
+  EMAIL_BINDING_MISSING,
+  DEFAULT_EMAIL_FROM,
+  DEFAULT_EMAIL_TO,
+} from '../lib/notify-email';
 
 export const prerender = false;
 
 const env = await getEnv();
+
+// ADMIN-only page — enforced SERVER-SIDE (the hidden sidebar link is never the
+// barrier). Editors get an honest 403, matching the API-level enforcement.
+const actor = await resolveActor(env, Astro.cookies.get(SESSION_COOKIE)?.value);
+if (actor && actor.role !== 'admin') {
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>403 · Website HQ</title>
+     <style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;color:#222}
+     main{max-width:480px;padding:24px;text-align:center}h1{font-size:20px}p{color:#555;font-size:14px;line-height:1.6}a{color:#146ef5}</style>
+     </head><body><main><h1>403 — Admins only</h1>
+     <p>${adminOnlyMessage('the Settings screen', actor.username)}</p>
+     <p><a href="/">← Back to all sites</a></p></main></body></html>`,
+    { status: 403, headers: { 'content-type': 'text/html; charset=utf-8' } },
+  );
+}
 
 // Team: KV users (PBKDF2-hashed) + the current session's username (for the
 // "can't remove yourself" guard in the UI) + the env-secret admin fallback.
 const teamUsers = await listUsers(env.DATA);
 const currentUser = await getSessionUsername(env, Astro.cookies.get(SESSION_COOKIE)?.value);
 const envAdmin = (env.AUTH_USERNAME ?? '').trim() || null;
+
+// Email alert channel — availability is the BINDING's presence; whether a send
+// works is proven by the recorded last attempt, never assumed.
+const emailSettings = await readEmailSettings(env.DATA);
+const emailAvailable = Boolean(env.NOTIFY_EMAIL);
+const emailUnavailableReason = emailAvailable ? null : `email channel unavailable: ${EMAIL_BINDING_MISSING}`;
+const emailLastAttempt = await readLastEmailAttempt(env.DATA);
+const emailFrom = (env.NOTIFY_EMAIL_FROM ?? '').trim() || DEFAULT_EMAIL_FROM;
+const emailTo = (env.NOTIFY_EMAIL_TO ?? '').trim() || DEFAULT_EMAIL_TO;
+
+// Audit trail (admins only — this whole page is). True empty start.
+const auditEntries = await listAudit(env.DATA);
+const auditActions = Array.from(new Set(auditEntries.map((e) => e.action))).sort();
+const auditSites = Array.from(
+  new Set(auditEntries.map((e) => e.siteSlug).filter((s): s is string => Boolean(s))),
+).sort();
+
+function auditRelTime(iso: string): string {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return iso;
+  const mins = Math.max(0, Math.floor((Date.now() - t) / 60_000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
 const allSites = await loadSitesFromKV(env.DATA);
 const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a, b) =>
   a.localeCompare(b),
@@ -261,6 +312,11 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
 
     <div class="card team-card">
       <h3>Users</h3>
+      <p class="meta">
+        Roles: <strong>admin</strong> = everything; <strong>editor</strong> = full
+        content &amp; media work, but no app settings, no site delete, no secret
+        rotation, no user management — enforced server-side (403), not just hidden.
+      </p>
       {teamUsers.length === 0 ? (
         <p class="meta">No team users yet — only the built-in admin can sign in.</p>
       ) : (
@@ -273,7 +329,15 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
                   <em class="you">(you)</em>
                 )}
               </span>
+              <span class={`role-chip ${u.role}`}>{u.role}</span>
               <span class="team-meta">added {u.createdAt.slice(0, 10)}</span>
+              <button
+                type="button"
+                class="btn"
+                data-set-role={u.username}
+                data-role-to={u.role === 'admin' ? 'editor' : 'admin'}
+                title={`Change ${u.username} to ${u.role === 'admin' ? 'editor' : 'admin'}`}
+              >Make {u.role === 'admin' ? 'editor' : 'admin'}</button>
               <button
                 type="button"
                 class="btn"
@@ -297,9 +361,115 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
           Password <span class="hint">(min 8 characters)</span>
           <input type="password" name="password" autocomplete="new-password" required minlength="8" />
         </label>
+        <label>
+          Role
+          <select name="role">
+            <option value="editor">editor — content &amp; media only</option>
+            <option value="admin">admin — full access</option>
+          </select>
+        </label>
         <p class="form-msg" role="alert" hidden></p>
         <button type="submit" class="btn primary">Add user</button>
       </form>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Notifications</h2>
+    <p class="section-sub">
+      In-app notifications are always on (see the bell / <a href="/notifications">/notifications</a>).
+      Email alerts cover <strong>new leads</strong> and <strong>deploy failures</strong>,
+      sent from {emailFrom} to {emailTo} via the Cloudflare Email Routing binding.
+    </p>
+    <div class="card team-card">
+      <h3>Email alerts</h3>
+      {emailAvailable ? (
+        <p class="ok">Email channel binding attached (NOTIFY_EMAIL → {emailTo}).</p>
+      ) : (
+        <p class="form-msg" style="display:block">{emailUnavailableReason}</p>
+      )}
+      {emailLastAttempt && (
+        <p class="meta">
+          Last send attempt ({emailLastAttempt.at.slice(0, 19).replace('T', ' ')} UTC,
+          “{emailLastAttempt.subject}”):{' '}
+          {emailLastAttempt.ok ? 'delivered to Email Routing ✓' : `failed — ${emailLastAttempt.error}`}
+        </p>
+      )}
+      {!emailLastAttempt && emailAvailable && (
+        <p class="meta">No send attempted yet — use the test button to prove the channel works.</p>
+      )}
+      <div class="email-row">
+        <label class="toggle">
+          <input type="checkbox" id="email-enabled" checked={emailSettings.enabled} />
+          Send email alerts for new leads &amp; deploy failures
+        </label>
+        <button type="button" class="btn" id="email-test" disabled={!emailAvailable}>Send test email</button>
+      </div>
+      <p class="form-msg" id="email-msg" role="status" hidden></p>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Audit log</h2>
+    <p class="section-sub">
+      Every real mutating action — who, what, when — including denied attempts
+      (marked <strong>blocked</strong>). Newest first, capped at {MAX_AUDIT_ENTRIES} entries.
+    </p>
+    <div class="card audit-card">
+      {auditEntries.length === 0 ? (
+        <p class="meta">No audit entries yet — the trail starts with the first mutating action.</p>
+      ) : (
+        <>
+          <div class="audit-bar">
+            <label>
+              Action
+              <select id="audit-f-action">
+                <option value="">All actions</option>
+                {auditActions.map((a) => <option value={a}>{a}</option>)}
+              </select>
+            </label>
+            <label>
+              Site
+              <select id="audit-f-site">
+                <option value="">All sites</option>
+                {auditSites.map((s) => <option value={s}>{s}</option>)}
+              </select>
+            </label>
+            <label>
+              Search
+              <input type="search" id="audit-f-q" placeholder="actor, target, detail…" />
+            </label>
+          </div>
+          <table class="audit-table" id="audit-table">
+            <thead>
+              <tr><th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Detail</th></tr>
+            </thead>
+            <tbody>
+              {auditEntries.map((e) => (
+                <tr
+                  class:list={[{ blocked: e.blocked }]}
+                  data-action={e.action}
+                  data-site={e.siteSlug ?? ''}
+                  data-text={`${e.actor} ${e.target ?? ''} ${e.detail ?? ''}`.toLowerCase()}
+                >
+                  <td title={e.createdAt}>{auditRelTime(e.createdAt)}</td>
+                  <td>{e.actor}</td>
+                  <td>
+                    <code>{e.action}</code>
+                    {e.blocked && <span class="blocked-chip">blocked</span>}
+                  </td>
+                  <td>
+                    {e.siteSlug && <span class="audit-site">{e.siteSlug} · </span>}
+                    {e.target ?? '—'}
+                  </td>
+                  <td class="audit-detail">{e.detail ?? ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p class="meta" id="audit-no-match" hidden>No entries match the current filter.</p>
+        </>
+      )}
     </div>
   </section>
 </FleetLayout>
@@ -322,6 +492,7 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
             body: JSON.stringify({
               username: form.querySelector('input[name="username"]').value.trim(),
               password: form.querySelector('input[name="password"]').value,
+              role: form.querySelector('select[name="role"]').value,
             }),
           });
           const data = await res.json().catch(function () { return {}; });
@@ -339,6 +510,97 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
         }
       });
     }
+
+    // Change a user's role (server enforces the last-admin guard).
+    document.querySelectorAll('[data-set-role]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        const username = btn.getAttribute('data-set-role');
+        const role = btn.getAttribute('data-role-to');
+        if (!window.confirm('Change role of "' + username + '" to ' + role + '?')) return;
+        btn.disabled = true;
+        const res = await fetch('/api/users', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ username: username, role: role }),
+        });
+        if (res.ok) {
+          window.location.reload();
+        } else {
+          const data = await res.json().catch(function () { return {}; });
+          window.alert(data.error || 'Failed to change role.');
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // Email alert channel: toggle + real test send.
+    const emailEnabled = document.getElementById('email-enabled');
+    const emailMsg = document.getElementById('email-msg');
+    function showEmailMsg(text, isErr) {
+      if (!emailMsg) return;
+      emailMsg.textContent = text;
+      emailMsg.style.color = isErr ? '' : 'var(--ax-success, #198100)';
+      emailMsg.hidden = false;
+    }
+    if (emailEnabled) {
+      emailEnabled.addEventListener('change', async function () {
+        const res = await fetch('/api/notify-email', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: emailEnabled.checked }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (res.ok && data.ok) {
+          showEmailMsg('Email alerts ' + (data.enabled ? 'enabled' : 'disabled') + ' ✓', false);
+        } else {
+          emailEnabled.checked = !emailEnabled.checked;
+          showEmailMsg(data.error || 'Failed to save.', true);
+        }
+      });
+    }
+    const emailTest = document.getElementById('email-test');
+    if (emailTest) {
+      emailTest.addEventListener('click', async function () {
+        emailTest.disabled = true;
+        showEmailMsg('Sending test email…', false);
+        const res = await fetch('/api/notify-email', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ test: true }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        emailTest.disabled = false;
+        if (res.ok && data.ok) {
+          showEmailMsg('Test email handed to Email Routing ✓ (check the inbox).', false);
+        } else {
+          const reason = data.attempt && data.attempt.error ? data.attempt.error : (data.error || 'unknown error');
+          showEmailMsg('email channel unavailable: ' + reason, true);
+        }
+      });
+    }
+
+    // Audit log filters (client-side over the server-rendered rows).
+    const auditRows = Array.prototype.slice.call(document.querySelectorAll('#audit-table tbody tr'));
+    const afAction = document.getElementById('audit-f-action');
+    const afSite = document.getElementById('audit-f-site');
+    const afQ = document.getElementById('audit-f-q');
+    const afNoMatch = document.getElementById('audit-no-match');
+    function applyAuditFilter() {
+      const a = afAction ? afAction.value : '';
+      const s = afSite ? afSite.value : '';
+      const q = (afQ && afQ.value ? afQ.value : '').toLowerCase().trim();
+      let shown = 0;
+      auditRows.forEach(function (r) {
+        const hit = (!a || r.dataset.action === a) && (!s || r.dataset.site === s) &&
+          (!q || (r.dataset.text || '').indexOf(q) !== -1);
+        r.hidden = !hit;
+        if (hit) shown++;
+      });
+      if (afNoMatch) afNoMatch.hidden = shown > 0 || auditRows.length === 0;
+    }
+    if (afAction) afAction.addEventListener('change', applyAuditFilter);
+    if (afSite) afSite.addEventListener('change', applyAuditFilter);
+    if (afQ) afQ.addEventListener('input', applyAuditFilter);
 
     // Remove a team user (server enforces not-yourself / not-the-last-login).
     document.querySelectorAll('[data-remove-user]').forEach(function (btn) {
@@ -467,10 +729,50 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
   .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
   .btn:disabled { opacity: .55; cursor: default; }
 
-  .team-card { max-width: 560px; }
+  .team-card { max-width: 640px; }
   .team-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-  .team-list li { display: flex; align-items: center; gap: 12px; font-size: 13.5px; }
-  .team-name { font-weight: 600; min-width: 140px; }
+  .team-list li { display: flex; align-items: center; gap: 12px; font-size: 13.5px; flex-wrap: wrap; }
+  .team-name { font-weight: 600; min-width: 120px; }
   .team-name .you { color: var(--ax-text-3); font-weight: 400; font-style: normal; margin-left: 6px; }
   .team-meta { color: var(--ax-text-3); font-size: 12px; flex: 1; }
+  .role-chip {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+    border-radius: 4px; padding: 1px 7px;
+    background: #ececec; color: var(--ax-text-2);
+  }
+  .role-chip.admin { background: #e4edfd; color: #1d4fa8; }
+  .conn-form select {
+    height: 36px; padding: 0 11px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 13.5px;
+  }
+
+  .email-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ax-text); }
+  .toggle input { width: 16px; height: 16px; }
+  .section-sub a { color: var(--ax-info, #0074e2); }
+
+  .audit-card { overflow-x: auto; }
+  .audit-bar { display: flex; gap: 14px; align-items: flex-end; margin-bottom: 12px; flex-wrap: wrap; }
+  .audit-bar label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--ax-text-2); }
+  .audit-bar select, .audit-bar input {
+    height: 34px; min-width: 150px; padding: 0 10px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 13px;
+  }
+  .audit-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .audit-table th {
+    text-align: left; color: var(--ax-text-3); font-size: 11.5px; text-transform: uppercase;
+    letter-spacing: .05em; padding: 6px 10px 8px; border-bottom: 1px solid var(--ax-border);
+  }
+  .audit-table td { padding: 7px 10px; border-bottom: 1px solid var(--ax-border); vertical-align: top; }
+  .audit-table tr:last-child td { border-bottom: 0; }
+  .audit-table code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .audit-table tr.blocked td { background: rgba(201, 48, 58, 0.05); }
+  .blocked-chip {
+    margin-left: 7px; font-size: 10.5px; font-weight: 700; text-transform: uppercase;
+    background: var(--ax-error, #c9303a); color: #fff; border-radius: 4px; padding: 1px 6px;
+  }
+  .audit-site { color: var(--ax-text-3); }
+  .audit-detail { color: var(--ax-text-2); overflow-wrap: anywhere; max-width: 340px; }
 </style>

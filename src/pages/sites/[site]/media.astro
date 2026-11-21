@@ -7,16 +7,25 @@
  * side panel (preview, size/date, URL + copy, delete w/ confirm).
  *
  * Storage is the real R2 bucket `website-hq-media` (binding MEDIA), per-site
- * prefix `sites/<slug>/`. Objects are served through the AUTH-GATED route
- * /api/sites/[site]/media/[...file] — public serving is a later step and the
- * screen says so. Honest states: missing binding → the exact reason; empty
- * prefix → true empty state; upload/delete errors → the server's real message.
+ * prefix `sites/<slug>/`. Each object has TWO URLs, both shown in the details
+ * panel: the auth-gated admin route /api/sites/[site]/media/[...file] and the
+ * PUBLIC read-only route /m/[site]/[name] (long cache ~1y — noted on-screen)
+ * for use on the live sites. Alt text is editable per asset (KV sidecar).
+ * Honest states: missing binding → the exact reason; empty prefix → true empty
+ * state; upload/delete errors → the server's real message.
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
 import { getEnv } from '../../../lib/env';
 import { getSiteBySlug } from '../../../lib/store';
-import { listSiteMedia, formatBytes, MEDIA_MAX_BYTES, type MediaObject } from '../../../lib/media';
+import {
+  listSiteMedia,
+  formatBytes,
+  publicMediaUrl,
+  MEDIA_MAX_BYTES,
+  MEDIA_ALT_MAX_LENGTH,
+  type MediaObject,
+} from '../../../lib/media';
 
 export const prerender = false;
 
@@ -99,6 +108,7 @@ const maxLabel = formatBytes(MEDIA_MAX_BYTES);
                   data-uploaded={o.uploaded}
                   data-image={o.isImage ? '1' : ''}
                   data-kind={o.ext === 'SVG' ? 'svg' : o.isImage ? 'image' : 'other'}
+                  data-alt={o.alt}
                 >
                   <span class="timg">
                     {o.isImage ? (
@@ -118,14 +128,32 @@ const maxLabel = formatBytes(MEDIA_MAX_BYTES);
               <div class="fn" id="side-name"></div>
               <div class="meta" id="side-meta"></div>
               <div class="f">
-                <label for="side-url">URL <span class="mut">(auth-gated)</span></label>
+                <label for="side-url">Admin URL <span class="mut">(auth-gated)</span></label>
                 <div class="urlrow">
                   <input id="side-url" class="mono" readonly value="" />
                   <button type="button" class="btn sm" id="copy-url">Copy</button>
                 </div>
+                <p class="hint">Served through the HQ session only.</p>
+              </div>
+              <div class="f">
+                <label for="side-public-url">Public URL <span class="mut">(no auth)</span></label>
+                <div class="urlrow">
+                  <input id="side-public-url" class="mono" readonly value="" />
+                  <button type="button" class="btn sm" id="copy-public-url">Copy</button>
+                </div>
                 <p class="hint">
-                  Served through the HQ session — public serving (CDN/custom domain) comes later.
+                  Open to the internet for use on the live site. Responses are
+                  cacheable for ~1 year — after replacing a file, old copies can
+                  persist in caches until they expire.
                 </p>
+              </div>
+              <div class="f">
+                <label for="side-alt">Alt text <span class="mut">(max {MEDIA_ALT_MAX_LENGTH} chars)</span></label>
+                <div class="urlrow">
+                  <input id="side-alt" maxlength={MEDIA_ALT_MAX_LENGTH} placeholder="Describe the image…" />
+                  <button type="button" class="btn sm" id="save-alt">Save</button>
+                </div>
+                <p class="hint" id="alt-msg" role="status" hidden></p>
               </div>
               <div class="act">
                 <a class="btn sm" id="side-open" href="#" target="_blank" rel="noopener">Open ↗</a>
@@ -167,6 +195,9 @@ const maxLabel = formatBytes(MEDIA_MAX_BYTES);
 
     const apiBase = '/api/sites/' + encodeURIComponent(slug) + '/media';
     const fileUrl = function (name) { return apiBase + '/' + encodeURIComponent(name); };
+    const publicUrl = function (name) {
+      return '/m/' + encodeURIComponent(slug) + '/' + encodeURIComponent(name);
+    };
 
     // ---- upload (browse button, header button, drag & drop) ----
     const input = document.getElementById('file-input');
@@ -247,6 +278,9 @@ const maxLabel = formatBytes(MEDIA_MAX_BYTES);
     const sName = document.getElementById('side-name');
     const sMeta = document.getElementById('side-meta');
     const sUrl = document.getElementById('side-url');
+    const sPublicUrl = document.getElementById('side-public-url');
+    const sAlt = document.getElementById('side-alt');
+    const altMsg = document.getElementById('alt-msg');
     const sOpen = document.getElementById('side-open');
     let selected = '';
     function fmtBytes(n) {
@@ -274,18 +308,55 @@ const maxLabel = formatBytes(MEDIA_MAX_BYTES);
         sMeta.textContent = fmtBytes(Number(t.dataset.size)) + ' · uploaded ' +
           d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
         sUrl.value = fileUrl(selected);
+        if (sPublicUrl) sPublicUrl.value = publicUrl(selected);
+        if (sAlt) sAlt.value = t.dataset.alt || '';
+        if (altMsg) altMsg.hidden = true;
         sOpen.href = fileUrl(selected);
       });
     });
-    const copyBtn = document.getElementById('copy-url');
-    if (copyBtn) {
-      copyBtn.addEventListener('click', async function () {
+    function wireCopy(btnId, input) {
+      const btn = document.getElementById(btnId);
+      if (!btn || !input) return;
+      btn.addEventListener('click', async function () {
         try {
-          await navigator.clipboard.writeText(new URL(sUrl.value, window.location.origin).toString());
-          copyBtn.textContent = 'Copied ✓';
-          setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
+          await navigator.clipboard.writeText(new URL(input.value, window.location.origin).toString());
+          btn.textContent = 'Copied ✓';
+          setTimeout(function () { btn.textContent = 'Copy'; }, 1500);
         } catch (err) {
           show('Copy failed: ' + err.message, true);
+        }
+      });
+    }
+    wireCopy('copy-url', sUrl);
+    wireCopy('copy-public-url', sPublicUrl);
+
+    // ---- alt text (KV sidecar via PATCH) ----
+    const saveAlt = document.getElementById('save-alt');
+    if (saveAlt && sAlt) {
+      saveAlt.addEventListener('click', async function () {
+        if (!selected) return;
+        saveAlt.disabled = true;
+        try {
+          const res = await fetch(apiBase, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: selected, alt: sAlt.value }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            altMsg.textContent = data.alt ? 'Alt text saved ✓' : 'Alt text cleared ✓';
+            altMsg.hidden = false;
+            const tile = tiles.find(function (x) { return x.dataset.name === selected; });
+            if (tile) tile.dataset.alt = data.alt || '';
+          } else {
+            altMsg.textContent = data.error || ('Save failed (HTTP ' + res.status + ').');
+            altMsg.hidden = false;
+          }
+        } catch (err) {
+          altMsg.textContent = 'Save failed: ' + err.message;
+          altMsg.hidden = false;
+        } finally {
+          saveAlt.disabled = false;
         }
       });
     }

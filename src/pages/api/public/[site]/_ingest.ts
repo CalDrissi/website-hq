@@ -26,6 +26,8 @@ import {
   addOrder,
   CaptureError,
 } from '../../../../lib/capture';
+import { addNotification } from '../../../../lib/notifications';
+import { maybeSendAlertEmail } from '../../../../lib/notify-email';
 
 type Kind = 'lead' | 'order';
 
@@ -90,11 +92,37 @@ export async function handleIngestPost(context: APIContext, kind: Kind): Promise
       const v = validateLeadPayload(body);
       if (!v.ok) return json({ error: v.error }, 400, cors);
       const lead = await addLead(env.DATA, slug, v.value);
+      // Real-event hooks: in-app notification + (opt-in) email alert.
+      // Best-effort — a hook failure never breaks the capture.
+      try {
+        await addNotification(env.DATA, {
+          type: 'lead',
+          siteSlug: slug,
+          message: `New lead for ${site.name}: ${lead.name} <${lead.email}>${lead.source ? ` (${lead.source})` : ''}.`,
+        });
+        await maybeSendAlertEmail(
+          env,
+          `New lead — ${site.name}`,
+          `A new lead landed on ${site.name} (${slug}):\n\n` +
+            `Name: ${lead.name}\nEmail: ${lead.email}\n` +
+            (lead.source ? `Source: ${lead.source}\n` : '') +
+            (lead.page ? `Page: ${lead.page}\n` : '') +
+            (lead.message ? `\n${lead.message}\n` : '') +
+            `\nView it in Website HQ → /sites/${slug}/leads`,
+        );
+      } catch { /* best-effort */ }
       return json({ ok: true, id: lead.id }, 201, cors);
     }
     const v = validateOrderPayload(body);
     if (!v.ok) return json({ error: v.error }, 400, cors);
     const order = await addOrder(env.DATA, slug, v.value);
+    try {
+      await addNotification(env.DATA, {
+        type: 'order',
+        siteSlug: slug,
+        message: `New order for ${site.name}: ${order.amount} ${order.currency} (${order.contact}).`,
+      });
+    } catch { /* best-effort */ }
     return json({ ok: true, id: order.id }, 201, cors);
   } catch (err) {
     if (err instanceof CaptureError) return json({ error: err.message }, err.status, cors);

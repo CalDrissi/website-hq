@@ -9,9 +9,14 @@
 // DELETE -> { provider }: remove the stored connection (env fallback, when
 //           present, takes over again).
 //
-// Auth: gated by src/middleware.ts like every /api route.
+// Auth: gated by src/middleware.ts like every /api route, PLUS admin-only —
+// connections are app settings, so editors get an honest 403 (audited).
 import type { APIRoute } from 'astro';
 import { getEnv, getCfAccountId } from '../../lib/env';
+import { SESSION_COOKIE } from '../../lib/auth';
+import { requireAdmin } from '../../lib/auth/actor';
+import { appendAudit } from '../../lib/audit';
+import { addNotification } from '../../lib/notifications';
 import {
   CONNECTION_PROVIDERS,
   readConnections,
@@ -39,8 +44,10 @@ function isProvider(v: unknown): v is ConnectionProvider {
   return typeof v === 'string' && (CONNECTION_PROVIDERS as string[]).includes(v);
 }
 
-export const GET: APIRoute = async () => {
+export const GET: APIRoute = async ({ cookies }) => {
   const env = await getEnv();
+  const guard = await requireAdmin(env, cookies.get(SESSION_COOKIE)?.value, 'viewing connections');
+  if (!guard.ok) return guard.response;
   const stored = await readConnections(env.DATA);
 
   const envFallback: Record<ConnectionProvider, boolean> = {
@@ -72,8 +79,22 @@ export const GET: APIRoute = async () => {
   return json({ connections });
 };
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, cookies }) => {
   const env = await getEnv();
+  const guard = await requireAdmin(env, cookies.get(SESSION_COOKIE)?.value, 'changing connections');
+  if (!guard.ok) {
+    if (guard.actor) {
+      try {
+        await appendAudit(env.DATA, {
+          actor: guard.actor.username,
+          action: 'connection.set',
+          detail: 'denied: admin role required',
+          blocked: true,
+        });
+      } catch { /* best-effort */ }
+    }
+    return guard.response;
+  }
   if (!env.DATA) return json({ error: 'Persistence is not configured (no DATA binding).' }, 500);
   if (!env.SESSION_SECRET) {
     return json({ error: 'SESSION_SECRET is not configured — cannot encrypt tokens.' }, 500);
@@ -133,11 +154,38 @@ export const POST: APIRoute = async ({ request }) => {
     ...(provider === 'cloudflare' ? { accountId } : {}),
   });
 
+  try {
+    await appendAudit(env.DATA, {
+      actor: guard.actor.username,
+      action: 'connection.set',
+      target: provider,
+      detail: `connected as ${username}`,
+    });
+    await addNotification(env.DATA, {
+      type: 'connection-changed',
+      message: `${provider} connection set (as ${username}) by ${guard.actor.username}.`,
+    });
+  } catch { /* best-effort */ }
+
   return json({ ok: true, provider, username, masked: maskSecret(token) }, 201);
 };
 
-export const DELETE: APIRoute = async ({ request }) => {
+export const DELETE: APIRoute = async ({ request, cookies }) => {
   const env = await getEnv();
+  const guard = await requireAdmin(env, cookies.get(SESSION_COOKIE)?.value, 'removing connections');
+  if (!guard.ok) {
+    if (guard.actor) {
+      try {
+        await appendAudit(env.DATA, {
+          actor: guard.actor.username,
+          action: 'connection.remove',
+          detail: 'denied: admin role required',
+          blocked: true,
+        });
+      } catch { /* best-effort */ }
+    }
+    return guard.response;
+  }
   if (!env.DATA) return json({ error: 'Persistence is not configured (no DATA binding).' }, 500);
 
   let body: { provider?: unknown };
@@ -151,5 +199,16 @@ export const DELETE: APIRoute = async ({ request }) => {
   }
 
   await deleteConnection(env.DATA, body.provider);
+  try {
+    await appendAudit(env.DATA, {
+      actor: guard.actor.username,
+      action: 'connection.remove',
+      target: body.provider,
+    });
+    await addNotification(env.DATA, {
+      type: 'connection-changed',
+      message: `${body.provider} connection removed by ${guard.actor.username}.`,
+    });
+  } catch { /* best-effort */ }
   return json({ ok: true });
 };

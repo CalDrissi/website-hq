@@ -9,6 +9,7 @@ import { listSites, type StoredSite } from '../../lib/store';
 import { getEnv } from '../../lib/env';
 import { getFramePreview, type FrameVerdict } from '../../lib/site-preview';
 import { getPreviewShot, type PreviewShot } from '../../lib/previews';
+import { listNotifications, unreadCount } from '../../lib/notifications';
 import SitePreviewFrame from '../SitePreviewFrame.astro';
 
 export interface SiteSummary {
@@ -41,9 +42,12 @@ let roster: StoredSite[] = [];
 let shot: PreviewShot | null = null;
 // Legacy iframe fallback (only when no capture exists): frameability verdict.
 let preview: FrameVerdict | null = null;
+// Real unread-notification count for the sidebar bell.
+let unread = 0;
 try {
   const env = await getEnv();
   roster = await listSites(env.DATA);
+  unread = unreadCount(await listNotifications(env.DATA));
   if (site.slug) {
     shot = await getPreviewShot(env, site.slug);
   }
@@ -74,7 +78,15 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
 ---
 
 <aside class="sidebar">
-  <a class="back" href={allSitesHref}>← All sites</a>
+  <div class="toprow">
+    <a class="back" href={allSitesHref}>← All sites</a>
+    <a class="bell-link" href="/notifications" title={unread > 0 ? `${unread} unread notifications` : 'Notifications'} aria-label={unread > 0 ? `Notifications (${unread} unread)` : 'Notifications'}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d="M8 2a4 4 0 0 0-4 4v2.5L2.8 11h10.4L12 8.5V6a4 4 0 0 0-4-4z"/><path d="M6.6 13a1.5 1.5 0 0 0 2.8 0"/>
+      </svg>
+      {unread > 0 && <span class="bell-n">{unread}</span>}
+    </a>
+  </div>
 
   <div class="site">
     <div class="thumb">
@@ -155,6 +167,7 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
     flex-direction: column;
   }
 
+  .toprow { display: flex; align-items: flex-start; justify-content: space-between; }
   .back {
     color: var(--ax-text-3);
     font-size: 12.5px;
@@ -162,6 +175,25 @@ const switchHref = (slug: string) => `/sites/${slug}${subPath}`;
     display: block;
   }
   .back:hover { color: var(--ax-text-2); }
+  .bell-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--ax-text-3);
+    padding: 3px 6px;
+    border-radius: var(--ax-r-el);
+  }
+  .bell-link:hover { color: var(--ax-text); background: var(--ax-hover); }
+  .bell-link svg { width: 15px; height: 15px; }
+  .bell-n {
+    background: var(--ax-error, #c9303a);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 700;
+    border-radius: 9999px;
+    padding: 0 6px;
+    line-height: 1.6;
+  }
 
   .site {
     background: var(--ax-surface);

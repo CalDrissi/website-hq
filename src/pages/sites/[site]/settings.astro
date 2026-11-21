@@ -22,12 +22,19 @@ import { getDomainSsl, type DomainSslResult } from '../../../lib/domain-ssl';
 import { listRepoTree } from '../../../lib/sitemap-data';
 import { detectCiSetup, type CiDetection } from '../../../lib/ci-detect';
 import { relTime } from '../../../lib/site-health';
+import { SESSION_COOKIE } from '../../../lib/auth';
+import { resolveActor } from '../../../lib/auth/actor';
 
 export const prerender = false;
 
 const { site: slug } = Astro.params;
 const env = await getEnv();
 const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+// Role-aware rendering: editors don't get the admin-only controls (site delete,
+// ingest-secret rotation). The APIs enforce this server-side regardless.
+const actor = await resolveActor(env, Astro.cookies.get(SESSION_COOKIE)?.value);
+const isAdmin = (actor?.role ?? 'admin') === 'admin';
 
 // Unknown/deleted site → real 404 (branded 404.astro), not a soft-200 shell.
 if (!record) {
@@ -345,8 +352,14 @@ if (record.repo) {
       </div>
       <div class="cap-row">
         <span class="cap-state" id="cap-state">Checking…</span>
-        <button type="button" class="btn" id="cap-rotate" hidden>Rotate secret</button>
-        <button type="button" class="btn primary" id="cap-generate" hidden>Generate secret</button>
+        {isAdmin ? (
+          <>
+            <button type="button" class="btn" id="cap-rotate" hidden>Rotate secret</button>
+            <button type="button" class="btn primary" id="cap-generate" hidden>Generate secret</button>
+          </>
+        ) : (
+          <span class="cap-state">Generating/rotating the secret requires the admin role.</span>
+        )}
       </div>
       <div class="cap-reveal" id="cap-reveal" hidden>
         <p class="cap-once">New ingest secret — <strong>shown once</strong>, store it in the site's env now:</p>
@@ -359,7 +372,16 @@ if (record.repo) {
     </div>
   </section>
 
-  {record && (
+  {record && !isAdmin && (
+    <section class="panel">
+      <h2>Danger zone</h2>
+      <p class="muted">
+        Deleting this site requires the admin role — you are signed in as an
+        editor. Ask an admin to do this or to change your role.
+      </p>
+    </section>
+  )}
+  {record && isAdmin && (
     <section class="panel danger">
       <h2>Danger zone</h2>
       <div class="danger-row">
@@ -414,12 +436,12 @@ if (record.repo) {
     function setState(configured, masked) {
       if (configured) {
         stateEl.textContent = 'Secret configured: ' + masked + ' — rotating invalidates the current one immediately.';
-        genBtn.hidden = true;
-        rotBtn.hidden = false;
+        if (genBtn) genBtn.hidden = true;
+        if (rotBtn) rotBtn.hidden = false;
       } else {
         stateEl.textContent = 'No ingest secret yet — the public endpoints return 401 until one is generated.';
-        genBtn.hidden = false;
-        rotBtn.hidden = true;
+        if (genBtn) genBtn.hidden = false;
+        if (rotBtn) rotBtn.hidden = true;
       }
     }
 
@@ -429,6 +451,7 @@ if (record.repo) {
       .catch(function () { stateEl.textContent = 'Could not load ingest state.'; });
 
     function generate(confirmFirst) {
+      if (!genBtn || !rotBtn) return;
       if (confirmFirst && !window.confirm('Rotate the ingest secret? The site keeps posting with the OLD secret and will get 401s until you update its env.')) return;
       genBtn.disabled = true;
       rotBtn.disabled = true;
@@ -456,9 +479,9 @@ if (record.repo) {
           capMsg.hidden = false;
         });
     }
-    genBtn.addEventListener('click', function () { generate(false); });
-    rotBtn.addEventListener('click', function () { generate(true); });
-    copyBtn.addEventListener('click', function () {
+    if (genBtn) genBtn.addEventListener('click', function () { generate(false); });
+    if (rotBtn) rotBtn.addEventListener('click', function () { generate(true); });
+    if (copyBtn) copyBtn.addEventListener('click', function () {
       navigator.clipboard.writeText(secretEl.textContent || '').then(function () {
         copyBtn.textContent = 'Copied ✓';
         setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
