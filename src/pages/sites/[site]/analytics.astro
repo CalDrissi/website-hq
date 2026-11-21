@@ -1,0 +1,381 @@
+---
+/**
+ * Per-site Analytics (deep) — route /sites/[site]/analytics.
+ *
+ * Mirrors later/site-analytics.mockup.html (KPI row, per-day bar chart,
+ * breakdown panels) with REAL Cloudflare GraphQL data only:
+ *   - workersInvocationsAdaptive (account-level, works with the current token):
+ *     28-day requests/errors/subrequests per day, CPU-time quantiles, and the
+ *     invocation-outcome breakdown.
+ *   - httpRequestsAdaptiveGroups (ZONE-level: top paths + HTTP status classes):
+ *     attempted live; when the token lacks zone analytics read, the panel shows
+ *     the EXACT permission Cloudflare names — never invented rows.
+ * Sites without a Worker (Pages or unconnected) get the honest explanation.
+ * Visitors/leads/conversion from the mockup are NOT shown — no such source
+ * exists here; requests are labeled as requests.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import {
+  getWorkerAnalyticsDeep,
+  getZoneHttpAnalytics,
+  resolveZoneId,
+  statusClasses,
+  type WorkerAnalyticsDeepResult,
+  type ZoneHttpAnalyticsResult,
+} from '../../../lib/analytics';
+
+export const prerender = false;
+
+const DAYS = 28;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+const isWorker = record.cloudflare?.kind === 'worker';
+let deep: WorkerAnalyticsDeepResult | null = null;
+if (isWorker && record.cloudflare) {
+  deep = await getWorkerAnalyticsDeep(env, record.cloudflare.name, DAYS);
+}
+
+// Zone-level HTTP analytics (top paths + status classes) — attempted live.
+let zoneNote: string | null = null;
+let zone: ZoneHttpAnalyticsResult | null = null;
+let zoneName: string | null = null;
+if (record.url) {
+  const hostname = record.url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  const zoneRes = await resolveZoneId(env, hostname);
+  if (zoneRes.ok) {
+    zoneName = zoneRes.zoneName;
+    zone = await getZoneHttpAnalytics(env, zoneRes.zoneTag, DAYS);
+  } else {
+    zoneNote = zoneRes.error;
+  }
+} else {
+  zoneNote = 'This site has no production URL set — zone analytics needs one to resolve the zone.';
+}
+
+// --- derived display data ---
+const ok = deep && deep.ok ? deep : null;
+const errorRate = ok && ok.totalRequests > 0 ? (ok.totalErrors / ok.totalRequests) * 100 : 0;
+// CPU quantiles of the latest day WITH traffic (quantiles don't sum across days).
+const lastActive = ok ? [...ok.perDay].reverse().find((d) => d.requests > 0) : null;
+const fmtCpu = (us: number) => (us >= 1000 ? `${(us / 1000).toFixed(1)} ms` : `${Math.round(us)} µs`);
+const fmtN = (n: number) => n.toLocaleString('en-US');
+
+// --- server-rendered bar chart (mockup-style SVG) ---
+const CW = 1000;
+const CH = 220;
+const plotTop = 10;
+const plotBottom = 196;
+const plotLeft = 40;
+const chart = (() => {
+  if (!ok || ok.perDay.length === 0) return null;
+  const maxReq = Math.max(...ok.perDay.map((d) => d.requests), 1);
+  // Round the axis max up to a clean step.
+  const pow = Math.pow(10, Math.max(0, String(Math.floor(maxReq)).length - 1));
+  const axisMax = Math.ceil(maxReq / pow) * pow;
+  const n = ok.perDay.length;
+  const slot = (CW - plotLeft) / n;
+  const barW = Math.max(4, Math.floor(slot * 0.72));
+  const scaleY = (v: number) => plotBottom - (v / axisMax) * (plotBottom - plotTop);
+  const bars = ok.perDay.map((d, i) => {
+    const x = plotLeft + i * slot + (slot - barW) / 2;
+    const y = scaleY(d.requests);
+    const errH = d.requests > 0 ? (d.errors / axisMax) * (plotBottom - plotTop) : 0;
+    return { d, x, y, h: plotBottom - y, errH, i };
+  });
+  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
+    y: scaleY(axisMax * f),
+    label: f === 0 ? '0' : axisMax * f >= 1000 ? `${(axisMax * f) / 1000}k` : String(Math.round(axisMax * f)),
+  }));
+  const labelEvery = Math.max(1, Math.round(n / 4));
+  const fmtDate = (iso: string) =>
+    new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return { bars, gridLines, labelEvery, fmtDate, axisMax, barW };
+})();
+
+const outcomeMax = ok && ok.byStatus.length > 0 ? Math.max(...ok.byStatus.map((s) => s.requests)) : 1;
+const zoneOk = zone && zone.ok ? zone : null;
+const classRows = zoneOk ? statusClasses(zoneOk.byStatus) : [];
+const classTotal = classRows.reduce((n, c) => n + c.requests, 0);
+const pathMax = zoneOk && zoneOk.topPaths.length > 0 ? Math.max(...zoneOk.topPaths.map((p) => p.requests)) : 1;
+const windowLabel = ok && ok.perDay.length > 0
+  ? `${chart!.fmtDate(ok.perDay[0].date)} – ${chart!.fmtDate(ok.perDay[ok.perDay.length - 1].date)}`
+  : '';
+---
+
+<SiteDashboardLayout site={site} title="Analytics" activePage="analytics">
+  <Fragment slot="header-actions">
+    <span class="src-note">Source: Cloudflare GraphQL · last {DAYS} days</span>
+  </Fragment>
+
+  {!record.cloudflare ? (
+    <section class="panel">
+      <p class="muted">
+        No Cloudflare project connected to this site — connect one to get request analytics.
+      </p>
+    </section>
+  ) : !isWorker ? (
+    <section class="panel">
+      <p class="muted">
+        <strong>{record.cloudflare.name}</strong> is a Pages project — only Worker request
+        analytics (workersInvocationsAdaptive) is implemented so far.
+      </p>
+    </section>
+  ) : !ok ? (
+    <section class="panel">
+      <p class="error">{deep && !deep.ok ? deep.error : 'Analytics unavailable.'}</p>
+    </section>
+  ) : (
+    <>
+      <div class="stats">
+        <div class="stat">
+          <div class="l">Requests ({DAYS}d)</div>
+          <div class="v">{fmtN(ok.totalRequests)}</div>
+          <div class="d mut">worker {record.cloudflare.name}</div>
+        </div>
+        <div class="stat">
+          <div class="l">Errors ({DAYS}d)</div>
+          <div class="v">{fmtN(ok.totalErrors)}</div>
+          <div class={`d ${ok.totalErrors > 0 ? 'down' : 'up'}`}>
+            {ok.totalRequests > 0 ? `${errorRate.toFixed(1)}% of requests` : 'no traffic'}
+          </div>
+        </div>
+        <div class="stat">
+          <div class="l">Subrequests ({DAYS}d)</div>
+          <div class="v">{fmtN(ok.totalSubrequests)}</div>
+          <div class="d mut">fetches made by the worker</div>
+        </div>
+        <div class="stat">
+          <div class="l">CPU time</div>
+          <div class="v">{lastActive ? fmtCpu(lastActive.cpuP50) : '—'}</div>
+          <div class="d mut">
+            {lastActive ? `P50 · P99 ${fmtCpu(lastActive.cpuP99)} (${lastActive.date})` : 'no traffic yet'}
+          </div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Requests per day <span class="count">{windowLabel} · errors in red</span></h2>
+        {ok.totalRequests === 0 ? (
+          <p class="muted">No requests recorded for <strong>{record.cloudflare.name}</strong> in the last {DAYS} days.</p>
+        ) : (
+          <svg viewBox={`0 0 ${CW} ${CH}`} width="100%" role="img" aria-label={`Requests per day over the last ${DAYS} days`}>
+            {chart!.gridLines.map((g) => (
+              <>
+                <line x1={plotLeft} x2={CW} y1={g.y} y2={g.y} stroke={g.label === '0' ? '#ddd' : '#eee'} />
+                <text x={plotLeft - 8} y={g.y + 4} text-anchor="end" font-size="11" fill="#8c8c8c">{g.label}</text>
+              </>
+            ))}
+            {chart!.bars.map((b) => (
+              <>
+                <rect x={b.x} y={b.y} width={chart!.barW} height={Math.max(b.h, b.d.requests > 0 ? 2 : 0)} rx="2" fill="#a9c9ee">
+                  <title>{b.d.date}: {fmtN(b.d.requests)} requests, {fmtN(b.d.errors)} errors</title>
+                </rect>
+                {b.errH > 0.5 && (
+                  <rect x={b.x} y={plotBottom - b.errH} width={chart!.barW} height={b.errH} rx="2" fill="#c9303a" opacity="0.85" />
+                )}
+                {b.i % chart!.labelEvery === 0 && (
+                  <text x={b.x + chart!.barW / 2} y="214" text-anchor="middle" font-size="11" fill="#8c8c8c">{chart!.fmtDate(b.d.date)}</text>
+                )}
+              </>
+            ))}
+          </svg>
+        )}
+      </section>
+
+      <div class="grid3">
+        <section class="panel">
+          <h2>Invocation outcomes <span class="count">{DAYS}d</span></h2>
+          {ok.byStatus.length === 0 ? (
+            <p class="muted">No invocations in the window.</p>
+          ) : (
+            ok.byStatus.map((s) => (
+              <div class="bar">
+                <div class="lb">
+                  <span class={s.status === 'success' ? '' : 'bad'}>{s.status}</span>
+                  <span>{fmtN(s.requests)}</span>
+                </div>
+                <div class="tr"><i style={`width:${Math.max(2, (s.requests / outcomeMax) * 100)}%`} class={s.status === 'success' ? '' : 'err'}></i></div>
+              </div>
+            ))
+          )}
+          <p class="fineprint">Worker invocation status from workersInvocationsAdaptive.</p>
+        </section>
+
+        <section class="panel">
+          <h2>HTTP status classes <span class="count">zone{zoneName ? ` ${zoneName}` : ''}</span></h2>
+          {zoneOk ? (
+            classRows.length === 0 ? (
+              <p class="muted">No HTTP requests recorded for the zone in the window.</p>
+            ) : (
+              classRows.map((c) => (
+                <div class="bar">
+                  <div class="lb">
+                    <span class={c.label.startsWith('5') || c.label.startsWith('4') ? 'bad' : ''}>{c.label}</span>
+                    <span>{classTotal > 0 ? `${Math.round((c.requests / classTotal) * 100)}% · ${fmtN(c.requests)}` : fmtN(c.requests)}</span>
+                  </div>
+                  <div class="tr"><i style={`width:${Math.max(2, (c.requests / classTotal) * 100)}%`} class={c.label.startsWith('5') ? 'err' : ''}></i></div>
+                </div>
+              ))
+            )
+          ) : (
+            <p class="scope-err">
+              {zone && !zone.ok ? (
+                <>Cloudflare denied the zone query: <code>{zone.error}</code> — grant the token <strong>Zone → Analytics:Read</strong> to unlock this panel.</>
+              ) : (
+                zoneNote
+              )}
+            </p>
+          )}
+        </section>
+
+        <section class="panel">
+          <h2>Top paths <span class="count">zone · {DAYS}d</span></h2>
+          {zoneOk ? (
+            zoneOk.topPaths.length === 0 ? (
+              <p class="muted">No HTTP requests recorded for the zone in the window.</p>
+            ) : (
+              <table class="tbl">
+                <thead><tr><th>Path</th><th class="r">Requests</th></tr></thead>
+                <tbody>
+                  {zoneOk.topPaths.map((p) => (
+                    <tr>
+                      <td><code class="path">{p.path}</code></td>
+                      <td class="r">{fmtN(p.requests)}<span class="spark" style={`width:${Math.max(2, (p.requests / pathMax) * 48)}px`}></span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )
+          ) : (
+            <p class="scope-err">
+              {zone && !zone.ok ? (
+                <>Cloudflare denied the zone query: <code>{zone.error}</code> — grant the token <strong>Zone → Analytics:Read</strong> to unlock this panel.</>
+              ) : (
+                zoneNote
+              )}
+            </p>
+          )}
+        </section>
+      </div>
+
+      <section class="panel">
+        <h2>CPU time per day <span class="count">microsecond quantiles, days with traffic</span></h2>
+        {ok.perDay.filter((d) => d.requests > 0).length === 0 ? (
+          <p class="muted">No traffic in the window.</p>
+        ) : (
+          <table class="tbl">
+            <thead><tr><th>Date</th><th class="r">Requests</th><th class="r">Errors</th><th class="r">Subrequests</th><th class="r">CPU P50</th><th class="r">CPU P99</th></tr></thead>
+            <tbody>
+              {ok.perDay.filter((d) => d.requests > 0).reverse().map((d) => (
+                <tr>
+                  <td>{d.date}</td>
+                  <td class="r">{fmtN(d.requests)}</td>
+                  <td class={`r ${d.errors > 0 ? 'bad' : ''}`}>{fmtN(d.errors)}</td>
+                  <td class="r">{fmtN(d.subrequests)}</td>
+                  <td class="r">{fmtCpu(d.cpuP50)}</td>
+                  <td class="r">{fmtCpu(d.cpuP99)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+    </>
+  )}
+</SiteDashboardLayout>
+
+<style>
+  .src-note { color: var(--ax-text-3); font-size: 12.5px; }
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .panel h2 {
+    font-size: 14px; font-weight: 700; margin: 0 0 12px;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  }
+  .panel h2 .count { color: var(--ax-text-3); font-size: 12.5px; font-weight: 400; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .error {
+    color: #b3261e;
+    background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+  .scope-err {
+    color: var(--ax-text-2); font-size: 13px; line-height: 1.6;
+    background: #fff5d1; border: 1px solid #f1dc8a; border-radius: 8px;
+    padding: 10px 12px; margin: 0;
+  }
+  .scope-err code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11.5px; word-break: break-all;
+  }
+  .scope-err strong { color: var(--ax-text); }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  .stat {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); padding: 14px 16px;
+  }
+  .stat .l { color: var(--ax-text-2); font-size: 13px; }
+  .stat .v { font-size: 24px; font-weight: 600; margin: 4px 0 2px; letter-spacing: -.02em; }
+  .stat .d { font-size: 12.5px; font-weight: 500; }
+  .up { color: var(--ax-success, #198100); }
+  .down { color: var(--ax-error, #c9303a); }
+  .mut { color: var(--ax-text-3); }
+
+  svg { display: block; }
+
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+  .bar { margin-bottom: 10px; }
+  .bar .lb { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ax-text-2); margin-bottom: 4px; }
+  .bar .lb .bad { color: var(--ax-error, #c9303a); font-weight: 600; }
+  .bar .tr { height: 8px; background: #f0f0f0; border-radius: 4px; overflow: hidden; }
+  .bar .tr i { display: block; height: 100%; background: #a9c9ee; border-radius: 4px; }
+  .bar .tr i.err { background: #c9303a; }
+  .fineprint { color: var(--ax-text-3); font-size: 11.5px; margin: 8px 0 0; }
+
+  .tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tbl th {
+    text-align: left; font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .04em; color: var(--ax-text-2);
+    padding: 6px 8px; border-bottom: 1px solid var(--ax-border);
+  }
+  .tbl td { padding: 7px 8px; border-bottom: 1px solid var(--ax-border); font-variant-numeric: tabular-nums; }
+  .tbl tr:last-child td { border-bottom: none; }
+  .tbl .r { text-align: right; white-space: nowrap; }
+  .tbl td.bad { color: var(--ax-error, #c9303a); font-weight: 600; }
+  code.path {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; color: var(--ax-text-2); word-break: break-all;
+  }
+  .spark {
+    display: inline-block; height: 7px; margin-left: 8px; vertical-align: middle;
+    background: #a9c9ee; border-radius: 3px;
+  }
+</style>

@@ -35,7 +35,7 @@ import {
   commitMessageFor,
   type CommitFileResult,
 } from '../../../../lib/content-files';
-import { setContentStatus, getContentStatus } from '../../../../lib/frontmatter';
+import { setContentStatus, getContentStatus, setFrontmatterField } from '../../../../lib/frontmatter';
 import { sitemapCacheKey } from '../../../../lib/sitemap-data';
 import { contentMetaCacheKey } from '../../../../lib/content-meta';
 import { repoFileUrl, repoCommitUrl } from '../../../../lib/repo-urls';
@@ -196,7 +196,7 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   if (!site) return json({ error: 'Site not found.' }, 404);
   if (!site.repo) return json({ error: 'No Git repo connected to this site.' }, 422);
 
-  let body: { path?: unknown; status?: unknown };
+  let body: { path?: unknown; status?: unknown; description?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -205,23 +205,37 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   const path = typeof body.path === 'string' ? body.path : '';
   if (!isSafeRepoPath(path)) return json({ error: 'Invalid or missing path.' }, 400);
   const status = body.status === 'published' || body.status === 'draft' ? body.status : null;
-  if (!status) return json({ error: 'status must be "published" or "draft".' }, 400);
+  const description =
+    typeof body.description === 'string' ? body.description.trim().slice(0, 300) : null;
+  if (!status && description === null) {
+    return json(
+      { error: 'Provide status ("published"/"draft") or description (SEO meta description) to change.' },
+      400,
+    );
+  }
+  if (description !== null && description === '') {
+    return json({ error: 'description must not be empty.' }, 400);
+  }
 
-  // Read-modify-write: fetch the CURRENT file (content + conflict ref), toggle
-  // only the publish field in its frontmatter, commit the result.
+  // Read-modify-write: fetch the CURRENT file (content + conflict ref), change
+  // only the requested frontmatter field(s), commit the result.
   const file = await getRepoFile(env, site, path);
   if (!file.ok) return json({ error: file.error }, file.status);
 
-  if (getContentStatus(file.file.content) === status) {
+  let nextContent = file.file.content;
+  if (status) nextContent = setContentStatus(nextContent, status);
+  if (description !== null) nextContent = setFrontmatterField(nextContent, 'description', description);
+
+  if (nextContent === file.file.content && (!status || getContentStatus(file.file.content) === status)) {
     return json({ ok: true, unchanged: true, status });
   }
-  const nextContent = setContentStatus(file.file.content, status);
 
+  const verb = description !== null ? 'seo-description' : status === 'published' ? 'publish' : 'unpublish';
   const result = await commitRepoFile(env, site, {
     path,
     content: nextContent,
     baseRef: file.file.baseRef,
-    message: commitMessageFor(path, status === 'published' ? 'publish' : 'unpublish'),
+    message: commitMessageFor(path, verb),
   });
   if (!result.ok) {
     return json({ error: result.error, conflict: result.conflict === true }, result.status);

@@ -1,0 +1,488 @@
+---
+/**
+ * Per-site SEO audit — route /sites/[site]/seo.
+ *
+ * Mirrors later/site-seo.mockup.html (stats row, Issues panel with Fix
+ * actions, per-page table, sitemap/robots strip) but every number is REAL:
+ *   - live fetches of the production homepage HTML (title / description /
+ *     H1 / canonical / Open Graph / lang), /robots.txt and /sitemap.xml;
+ *   - repo frontmatter (title + meta description presence) for every page
+ *     via the existing KV-cached content-meta scan.
+ * No Search Console numbers are shown — that integration doesn't exist, so
+ * clicks/impressions/positions are honestly absent.
+ *
+ * Fix actions: "Add description" commits a frontmatter edit through the
+ * content API — with today's read-only GitLab token it 403s with the exact
+ * scope message linking /settings.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSitemapForSite, isPostPage } from '../../../lib/sitemap-data';
+import { getContentMeta, type ContentFileMeta } from '../../../lib/content-meta';
+import { auditLiveSite, seoScore, type LiveSeoAudit, type SeoCheck, type CheckStatus } from '../../../lib/seo-audit';
+import type { SitemapPage } from '../../../sitemap/types';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const result = await getSitemapForSite(env, slug ?? '');
+const record = result.site ?? null;
+
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+// --- live audit of the production site (real fetches) ---
+let live: LiveSeoAudit | null = null;
+if (record.url) {
+  live = await auditLiveSite(record.url);
+}
+
+// --- repo frontmatter audit (same data source as the Pages screen) ---
+const contentPages: SitemapPage[] = result.ok
+  ? result.sitemap.pages.filter((p) => p.sourceFile && (p.kind === 'page' || p.kind === 'entry'))
+  : [];
+let metaFiles: Record<string, ContentFileMeta> = {};
+if (result.ok && record.repo && contentPages.length > 0) {
+  const metaRes = await getContentMeta(env, record, contentPages.map((p) => p.sourceFile!));
+  if (metaRes.ok) metaFiles = metaRes.meta.files;
+}
+const metaOf = (p: SitemapPage) => (p.sourceFile && metaFiles[p.sourceFile]) || null;
+// Only frontmatter-bearing files are auditable rows.
+const auditablePages = contentPages.filter((p) => metaOf(p) !== null);
+const pagesMissingDesc = auditablePages.filter((p) => !metaOf(p)!.hasDescription);
+const pagesMissingTitle = auditablePages.filter((p) => !metaOf(p)!.title);
+
+// --- score + issue list (live checks + repo checks, honestly weighted) ---
+const liveChecks: SeoCheck[] = live?.home.checks ?? [];
+const allStatuses: CheckStatus[] = [
+  ...liveChecks.map((c) => c.status),
+  ...(live ? [live.robots.status, live.sitemap.status] : []),
+  ...auditablePages.map((p): CheckStatus => (metaOf(p)!.hasDescription ? 'pass' : 'fail')),
+];
+const score = seoScore(allStatuses);
+const passCount = allStatuses.filter((s) => s === 'pass').length;
+
+interface Issue {
+  severity: 'high' | 'medium';
+  title: string;
+  detail: string;
+  fix?: string;
+  /** Repo file the inline Fix button edits (description fix only). */
+  fixPath?: string;
+}
+const issues: Issue[] = [];
+for (const c of liveChecks) {
+  if (c.status === 'pass') continue;
+  issues.push({
+    severity: c.status === 'fail' ? 'high' : 'medium',
+    title: `Homepage: ${c.label}`,
+    detail: c.detail,
+    fix: c.fix,
+  });
+}
+if (live && live.robots.status !== 'pass') {
+  issues.push({ severity: live.robots.status === 'fail' ? 'high' : 'medium', title: 'robots.txt', detail: live.robots.detail, fix: live.robots.fix });
+}
+if (live && live.sitemap.status !== 'pass') {
+  issues.push({ severity: 'high', title: 'Sitemap', detail: live.sitemap.detail, fix: live.sitemap.fix });
+}
+for (const p of pagesMissingDesc) {
+  issues.push({
+    severity: 'medium',
+    title: `Missing meta description — ${p.path}`,
+    detail: `${p.sourceFile} has no description in its frontmatter.`,
+    fix: 'Add a 70–160 character description.',
+    fixPath: p.sourceFile!,
+  });
+}
+issues.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -1 : 1));
+
+const statusDot = (s: CheckStatus) => (s === 'pass' ? 'g' : s === 'warn' ? 'a' : 'r');
+const liveHost = record.url ? record.url.replace(/^https?:\/\//, '').replace(/\/+$/, '') : '';
+---
+
+<SiteDashboardLayout site={site} title="SEO" activePage="seo">
+  <Fragment slot="header-actions">
+    <span class="src-note">Live audit of {liveHost || 'the production site'} + repo frontmatter</span>
+    {record.url && <a class="btn" href={record.url} target="_blank" rel="noreferrer">Open live site ↗</a>}
+  </Fragment>
+
+  {!record.url && (
+    <section class="panel">
+      <p class="error">
+        This site has no production URL set — the live checks (homepage HTML, robots.txt,
+        sitemap.xml) need one. Add the URL in site settings.
+      </p>
+    </section>
+  )}
+
+  {live && (
+    <div class="stats">
+      <div class="stat">
+        <div class="l">Audit score</div>
+        <div class="v">{score}<span class="unit">/100</span></div>
+        <div class={`d ${score >= 80 ? 'up' : score >= 50 ? 'mid' : 'down'}`}>
+          {passCount} of {allStatuses.length} checks pass
+        </div>
+      </div>
+      <div class="stat">
+        <div class="l">Open issues</div>
+        <div class="v">{issues.length}</div>
+        <div class="d mut">{issues.filter((i) => i.severity === 'high').length} high · {issues.filter((i) => i.severity === 'medium').length} medium</div>
+      </div>
+      <div class="stat">
+        <div class="l">Sitemap URLs</div>
+        <div class="v">{live.sitemap.present ? (live.sitemap.urlCount ?? 0) : '—'}</div>
+        <div class="d mut">{live.sitemap.present ? `live ${live.sitemap.url.replace(/^https?:\/\/[^/]+/, '')}` : 'no sitemap found'}</div>
+      </div>
+      <div class="stat">
+        <div class="l">Pages with meta description</div>
+        <div class="v">{auditablePages.length - pagesMissingDesc.length}<span class="unit"> / {auditablePages.length}</span></div>
+        <div class="d mut">from repo frontmatter</div>
+      </div>
+    </div>
+  )}
+
+  <section class="panel">
+    <h2>Issues <span class="count">{issues.length} open</span></h2>
+    <p class="action-msg" id="seo-msg" role="status" hidden></p>
+    {issues.length === 0 ? (
+      <p class="muted">No open issues — every live and repo check passed. ✓</p>
+    ) : (
+      issues.map((iss) => (
+        <div class="iss">
+          <span class={`sev ${iss.severity === 'high' ? 'hi' : 'md'}`}>{iss.severity === 'high' ? 'High' : 'Medium'}</span>
+          <div class="grow">
+            <div class="t">{iss.title}</div>
+            <div class="m">{iss.detail}{iss.fix ? ` — ${iss.fix}` : ''}</div>
+          </div>
+          {iss.fixPath && (
+            <button type="button" class="btn sm" data-fix-desc data-path={iss.fixPath}>Fix</button>
+          )}
+        </div>
+      ))
+    )}
+  </section>
+
+  {live && (
+    <section class="panel">
+      <h2>
+        Homepage checks
+        <span class="count">
+          {live.home.fetched
+            ? `fetched ${live.home.finalUrl ?? live.home.url} (HTTP ${live.home.httpStatus})`
+            : 'fetch failed'}
+        </span>
+      </h2>
+      {live.home.error ? (
+        <p class="error">{live.home.error}</p>
+      ) : (
+        liveChecks.map((c) => (
+          <div class="check">
+            <span class={`dot ${statusDot(c.status)}`}></span>
+            <span class="c-label">{c.label}</span>
+            <span class="c-detail">{c.detail}{c.status !== 'pass' && c.fix ? ` — ${c.fix}` : ''}</span>
+          </div>
+        ))
+      )}
+    </section>
+  )}
+
+  <section class="panel">
+    <h2>Pages <span class="count">repo frontmatter · {auditablePages.length} auditable</span></h2>
+    {!record.repo ? (
+      <p class="muted">No repo connected — connect one to audit per-page frontmatter.</p>
+    ) : !result.ok ? (
+      <p class="error">Couldn't read the repo: {result.error}</p>
+    ) : auditablePages.length === 0 ? (
+      <p class="muted">No frontmatter-bearing content files found in <strong>{record.repo.fullName}</strong>.</p>
+    ) : (
+      <table class="tbl">
+        <thead>
+          <tr><th>Page</th><th>Title</th><th>Meta description</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr>
+        </thead>
+        <tbody>
+          {auditablePages.map((p) => {
+            const m = metaOf(p)!;
+            return (
+              <tr>
+                <td><code class="path">{p.path}</code>{isPostPage(p) && <span class="lang">post</span>}</td>
+                <td>
+                  <span class={`seo-flag ${m.title ? 'ok' : 'bad'}`}>
+                    <span class={`dot ${m.title ? 'g' : 'r'}`}></span>{m.title ? m.title : 'missing'}
+                  </span>
+                </td>
+                <td>
+                  <span class={`seo-flag ${m.hasDescription ? 'ok' : 'bad'}`}>
+                    <span class={`dot ${m.hasDescription ? 'g' : 'a'}`}></span>{m.hasDescription ? 'present' : 'missing'}
+                  </span>
+                </td>
+                <td><span class={`pill pill-${m.status}`}>{m.status === 'published' ? 'Published' : 'Draft'}</span></td>
+                <td class="r">
+                  {!m.hasDescription && (
+                    <button type="button" class="btn sm" data-fix-desc data-path={p.sourceFile}>Add description</button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    )}
+    {pagesMissingTitle.length > 0 && (
+      <p class="muted foot-note">{pagesMissingTitle.length} page{pagesMissingTitle.length === 1 ? ' has' : 's have'} no frontmatter title — add one so listings and feeds show a real name.</p>
+    )}
+  </section>
+
+  {live && (
+    <div class="strip-row">
+      <section class="panel strip">
+        <span class={`dot ${statusDot(live.sitemap.status)}`}></span>
+        <div><b>Sitemap</b> <code>{live.sitemap.url.replace(/^https?:\/\/[^/]+/, '')}</code></div>
+        <div class="grow"></div>
+        <span class="k">{live.sitemap.detail}</span>
+        <span class={`ok-pill ${live.sitemap.status}`}>{live.sitemap.present ? `HTTP ${live.sitemap.httpStatus}` : 'missing'}</span>
+      </section>
+      <section class="panel strip">
+        <span class={`dot ${statusDot(live.robots.status)}`}></span>
+        <div><b>robots.txt</b></div>
+        <div class="grow"></div>
+        <span class="k">{live.robots.detail}</span>
+        <span class={`ok-pill ${live.robots.status}`}>{live.robots.present ? `HTTP ${live.robots.httpStatus}` : 'missing'}</span>
+      </section>
+    </div>
+  )}
+
+  <dialog class="dialog" id="desc-dialog">
+    <form class="dialog-form" method="dialog">
+      <h2>Add meta description</h2>
+      <p class="muted">
+        Commits a frontmatter <code>description:</code> edit to
+        <code id="desc-path"></code> on the connected repo (read-modify-write,
+        everything else preserved).
+      </p>
+      <label>
+        Description <span class="chars" id="desc-count">0 / 160</span>
+        <textarea id="desc-text" maxlength="300" rows="3" placeholder="70–160 characters summarizing the page"></textarea>
+      </label>
+      <p class="form-msg err" id="desc-msg" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="desc-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="desc-go" disabled>Commit description</button>
+      </div>
+    </form>
+  </dialog>
+</SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: slug ?? '' }}>
+  (function () {
+    function renderMsg(el, text, isErr) {
+      if (!el) return;
+      el.textContent = '';
+      el.classList.toggle('is-err', Boolean(isErr));
+      const parts = String(text).split('/settings');
+      parts.forEach(function (part, i) {
+        if (i > 0) {
+          const a = document.createElement('a');
+          a.href = '/settings';
+          a.textContent = 'Settings';
+          el.append(a);
+        }
+        el.append(part);
+      });
+      el.hidden = false;
+    }
+
+    const dlg = document.getElementById('desc-dialog');
+    const pathEl = document.getElementById('desc-path');
+    const text = document.getElementById('desc-text');
+    const count = document.getElementById('desc-count');
+    const go = document.getElementById('desc-go');
+    const msg = document.getElementById('desc-msg');
+    const pageMsg = document.getElementById('seo-msg');
+    let pendingPath = '';
+
+    document.querySelectorAll('[data-fix-desc]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        pendingPath = btn.dataset.path || '';
+        if (!pendingPath || !dlg) return;
+        pathEl.textContent = pendingPath;
+        text.value = '';
+        count.textContent = '0 / 160';
+        msg.hidden = true;
+        go.disabled = true;
+        dlg.showModal();
+        text.focus();
+      });
+    });
+    if (text) {
+      text.addEventListener('input', function () {
+        count.textContent = text.value.length + ' / 160';
+        go.disabled = text.value.trim().length < 10;
+      });
+    }
+    if (dlg) {
+      document.getElementById('desc-cancel').addEventListener('click', function () { dlg.close(); });
+      go.addEventListener('click', async function () {
+        go.disabled = true;
+        msg.hidden = true;
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: pendingPath, description: text.value.trim() }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            dlg.close();
+            renderMsg(pageMsg, 'Committed description for ' + pendingPath + ' ✓ — re-run shows after the cache refreshes (~5 min) or a reload.', false);
+            setTimeout(function () { window.location.reload(); }, 1200);
+          } else {
+            renderMsg(msg, data.error || ('Commit failed (HTTP ' + res.status + ').'), true);
+            go.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(msg, 'Commit failed: ' + err.message, true);
+          go.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
+
+<style>
+  .src-note { color: var(--ax-text-3); font-size: 12.5px; }
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .panel h2 {
+    font-size: 14px; font-weight: 700; margin: 0 0 12px;
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  }
+  .panel h2 .count { color: var(--ax-text-3); font-size: 12.5px; font-weight: 400; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .error {
+    color: #b3261e;
+    background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  .stat {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); padding: 14px 16px;
+  }
+  .stat .l { color: var(--ax-text-2); font-size: 13px; }
+  .stat .v { font-size: 24px; font-weight: 600; margin: 4px 0 2px; letter-spacing: -.02em; }
+  .stat .unit { color: var(--ax-text-3); font-weight: 500; font-size: 16px; }
+  .stat .d { font-size: 12.5px; font-weight: 500; }
+  .up { color: var(--ax-success, #198100); }
+  .mid { color: #6b5000; }
+  .down { color: var(--ax-error, #c9303a); }
+  .mut { color: var(--ax-text-3); }
+
+  .iss { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid #f0f0f0; }
+  .iss:last-child { border-bottom: 0; }
+  .iss .grow { flex: 1; min-width: 0; }
+  .iss .t { font-weight: 600; font-size: 13.5px; }
+  .iss .m { color: var(--ax-text-3); font-size: 12.5px; margin-top: 2px; }
+  .sev {
+    font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 12px;
+    white-space: nowrap; width: 64px; text-align: center; flex: none;
+  }
+  .sev.hi { background: #fbe5e6; color: #c9303a; }
+  .sev.md { background: #fff5d1; color: #6b5000; }
+
+  .check { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid #f0f0f0; font-size: 13.5px; }
+  .check:last-child { border-bottom: 0; }
+  .c-label { font-weight: 600; flex: none; width: 150px; }
+  .c-detail { color: var(--ax-text-2); font-size: 13px; word-break: break-word; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+  .dot.g { background: #198100; } .dot.a { background: #e6b400; } .dot.r { background: #c9303a; }
+
+  .tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .tbl th {
+    text-align: left; font-size: 11.5px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .04em; color: var(--ax-text-2);
+    padding: 8px 10px; border-bottom: 1px solid var(--ax-border);
+  }
+  .tbl td { padding: 9px 10px; border-bottom: 1px solid var(--ax-border); vertical-align: top; }
+  .tbl tr:last-child td { border-bottom: none; }
+  .tbl .r { text-align: right; white-space: nowrap; }
+  code.path, .dialog-form code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px; color: var(--ax-text-2); word-break: break-all;
+  }
+  .lang {
+    font-size: 11px; color: var(--ax-text-3); border: 1px solid var(--ax-border);
+    border-radius: 4px; padding: 0 5px; margin-left: 6px;
+  }
+  .seo-flag { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .seo-flag.bad { color: var(--ax-text-2); }
+  .pill {
+    display: inline-block; font-size: 11.5px; font-weight: 600;
+    padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  }
+  .pill-published { background: #e4f1de; color: #198100; }
+  .pill-draft { background: #f1f5f9; color: #475569; }
+  .foot-note { margin-top: 10px; }
+
+  .strip-row { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .strip { display: flex; align-items: center; gap: 12px; margin-bottom: 0; font-size: 13.5px; }
+  .strip b { font-weight: 600; }
+  .strip .grow { flex: 1; }
+  .strip .k { color: var(--ax-text-2); font-size: 12.5px; }
+  .ok-pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 12px; white-space: nowrap; }
+  .ok-pill.pass { background: #e4f1de; color: #198100; }
+  .ok-pill.warn { background: #fff5d1; color: #6b5000; }
+  .ok-pill.fail { background: #fbe5e6; color: #c9303a; }
+
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 0 0 10px; }
+  .action-msg.is-err { color: var(--ax-error, #c9303a); }
+  :global(.action-msg a), :global(.form-msg a) { color: var(--ax-info, #0074e2); }
+
+  .btn.sm { min-height: 28px; padding: 3px 11px; font-size: 12.5px; }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text);
+    width: min(92vw, 480px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .dialog-form .chars { color: var(--ax-text-3); font-size: 12px; }
+  .dialog-form textarea {
+    padding: 10px 12px; resize: vertical; min-height: 68px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 13.5px;
+  }
+  .form-msg { font-size: 13px; margin: 0; }
+  .form-msg.err, .form-msg.is-err { color: var(--ax-error, #c9303a); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+</style>

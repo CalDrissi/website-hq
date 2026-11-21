@@ -6,11 +6,13 @@
 // returns a plain object, guarded so it never throws at import time (dev / build
 // may not have the module). Call it inside a request handler.
 
-import type { KVNamespace } from '@cloudflare/workers-types';
+import type { KVNamespace, R2Bucket } from '@cloudflare/workers-types';
 
 export interface RuntimeEnv {
   DATA?: KVNamespace;
   SESSION?: KVNamespace;
+  /** R2 media-library bucket (website-hq-media); per-site prefix `sites/<slug>/`. */
+  MEDIA?: R2Bucket;
   AUTH_USERNAME?: string;
   AUTH_PASSWORD?: string;
   SESSION_SECRET?: string;

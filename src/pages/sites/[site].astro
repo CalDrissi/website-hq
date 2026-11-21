@@ -156,7 +156,10 @@ const canDraft = Boolean(record.repo);
       ) : analytics && analytics.ok ? (
         <>
           <div class="v">{analytics.totalRequests.toLocaleString('en-US')}</div>
-          <div class="d">{analytics.totalErrors.toLocaleString('en-US')} errors · CF Workers analytics</div>
+          <div class="d">
+            {analytics.totalErrors.toLocaleString('en-US')} errors ·{' '}
+            <a class="h-link" href={`/sites/${slug}/analytics`}>full analytics →</a>
+          </div>
         </>
       ) : (
         <div class="d err-inline">{analytics?.error ?? 'Analytics unavailable.'}</div>
@@ -277,7 +280,7 @@ const canDraft = Boolean(record.repo);
 
       {analytics && analytics.ok && analytics.perDay.length > 0 && (
         <section class="panel" aria-label="Visits per day">
-          <h2>Requests per day (7 days)</h2>
+          <h2>Requests per day (7 days) <a class="h-link" href={`/sites/${slug}/analytics`}>28-day analytics →</a></h2>
           <ul class="perday">
             {analytics.perDay.map((d) => (
               <li><span class="pd-date">{d.date}</span><span class="pd-n">{d.requests.toLocaleString('en-US')}</span></li>

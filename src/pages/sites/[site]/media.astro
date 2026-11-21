@@ -1,0 +1,462 @@
+---
+/**
+ * Per-site Media library — route /sites/[site]/media.
+ *
+ * Mirrors later/site-media.mockup.html: drop-zone + browse upload, filter
+ * tabs (All / Images / SVG / Other), search, thumbnail grid, and a details
+ * side panel (preview, size/date, URL + copy, delete w/ confirm).
+ *
+ * Storage is the real R2 bucket `website-hq-media` (binding MEDIA), per-site
+ * prefix `sites/<slug>/`. Objects are served through the AUTH-GATED route
+ * /api/sites/[site]/media/[...file] — public serving is a later step and the
+ * screen says so. Honest states: missing binding → the exact reason; empty
+ * prefix → true empty state; upload/delete errors → the server's real message.
+ */
+import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
+import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
+import { getEnv } from '../../../lib/env';
+import { getSiteBySlug } from '../../../lib/store';
+import { listSiteMedia, formatBytes, MEDIA_MAX_BYTES, type MediaObject } from '../../../lib/media';
+
+export const prerender = false;
+
+const { site: slug } = Astro.params;
+const env = await getEnv();
+const record = await getSiteBySlug(env.DATA, slug ?? '');
+
+// Unknown/deleted site → real 404, never a soft-200 shell.
+if (!record) {
+  return new Response(null, { status: 404, statusText: 'Not found' });
+}
+
+const site: SiteSummary = {
+  name: record.name || slug || 'Site',
+  url: record.url || '',
+  slug,
+  allSitesHref: '/',
+};
+
+const listing = await listSiteMedia(env, record.slug);
+const objects: MediaObject[] = listing.ok ? listing.objects : [];
+const imageCount = objects.filter((o) => o.isImage && o.ext !== 'SVG').length;
+const svgCount = objects.filter((o) => o.ext === 'SVG').length;
+const otherCount = objects.length - imageCount - svgCount;
+
+const fileUrl = (name: string) =>
+  `/api/sites/${encodeURIComponent(record.slug)}/media/${encodeURIComponent(name)}`;
+const maxLabel = formatBytes(MEDIA_MAX_BYTES);
+---
+
+<SiteDashboardLayout site={site} title="Media" activePage="media">
+  <button slot="header-actions" type="button" class="btn primary" id="upload-open" disabled={!listing.ok}>
+    Upload
+  </button>
+
+  {!listing.ok ? (
+    <section class="panel">
+      <p class="error">{listing.error}</p>
+    </section>
+  ) : (
+    <>
+      <div class="drop" id="drop-zone">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3 3 3M3 11v2h10v-2"/></svg>
+        <span>Drop files here or <button type="button" class="linkish" id="browse-btn">browse</button></span>
+        <span class="mut">· JPG, PNG, WebP, SVG, GIF… · max {maxLabel}</span>
+        <input type="file" id="file-input" multiple accept="image/*,.pdf,.txt,.json,.webm,.mp4" hidden />
+      </div>
+
+      <p class="action-msg" id="media-msg" role="status" hidden></p>
+
+      {objects.length === 0 ? (
+        <section class="panel">
+          <p class="muted">
+            No media yet for <strong>{record.name}</strong>. Upload the first file —
+            it lands in the R2 bucket <code>website-hq-media</code> under
+            <code>sites/{record.slug}/</code>.
+          </p>
+        </section>
+      ) : (
+        <>
+          <div class="bar">
+            <div class="tabs" id="type-tabs">
+              <button type="button" class="tab on" data-type="">All {objects.length}</button>
+              <button type="button" class="tab" data-type="image">Images {imageCount}</button>
+              <button type="button" class="tab" data-type="svg">SVG {svgCount}</button>
+              <button type="button" class="tab" data-type="other">Other {otherCount}</button>
+            </div>
+            <div class="grow"></div>
+            <input type="search" id="media-search" class="search" placeholder="Search media" aria-label="Search media" />
+          </div>
+
+          <div class="wrap">
+            <div class="grid" id="media-grid">
+              {objects.map((o) => (
+                <button
+                  type="button"
+                  class="tile"
+                  data-name={o.name}
+                  data-size={o.size}
+                  data-uploaded={o.uploaded}
+                  data-image={o.isImage ? '1' : ''}
+                  data-kind={o.ext === 'SVG' ? 'svg' : o.isImage ? 'image' : 'other'}
+                >
+                  <span class="timg">
+                    {o.isImage ? (
+                      <img src={fileUrl(o.name)} alt={o.name} loading="lazy" />
+                    ) : (
+                      <span class="noimg">{o.ext}</span>
+                    )}
+                    <span class="ttype">{o.ext}</span>
+                  </span>
+                  <span class="tname">{o.name}</span>
+                </button>
+              ))}
+            </div>
+
+            <aside class="side" id="media-side" hidden>
+              <div class="prev" id="side-prev"></div>
+              <div class="fn" id="side-name"></div>
+              <div class="meta" id="side-meta"></div>
+              <div class="f">
+                <label for="side-url">URL <span class="mut">(auth-gated)</span></label>
+                <div class="urlrow">
+                  <input id="side-url" class="mono" readonly value="" />
+                  <button type="button" class="btn sm" id="copy-url">Copy</button>
+                </div>
+                <p class="hint">
+                  Served through the HQ session — public serving (CDN/custom domain) comes later.
+                </p>
+              </div>
+              <div class="act">
+                <a class="btn sm" id="side-open" href="#" target="_blank" rel="noopener">Open ↗</a>
+                <button type="button" class="btn sm danger" id="side-delete">Delete</button>
+              </div>
+            </aside>
+          </div>
+          <p class="muted empty-filter" id="no-match" hidden>No media match the current search/filter.</p>
+        </>
+      )}
+
+      <dialog class="dialog" id="delete-dialog">
+        <form class="dialog-form" method="dialog">
+          <h2>Delete file?</h2>
+          <p class="muted">
+            This permanently removes <code id="delete-name"></code> from the R2 bucket.
+            There is no undo.
+          </p>
+          <p class="form-msg err" id="delete-msg" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="delete-cancel">Cancel</button>
+            <button type="button" class="btn danger-btn" id="delete-go">Delete file</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  )}
+</SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: slug ?? '', maxBytes: MEDIA_MAX_BYTES }}>
+  (function () {
+    const msg = document.getElementById('media-msg');
+    function show(text, isErr) {
+      if (!msg) return;
+      msg.textContent = text;
+      msg.classList.toggle('is-err', Boolean(isErr));
+      msg.hidden = false;
+    }
+
+    const apiBase = '/api/sites/' + encodeURIComponent(slug) + '/media';
+    const fileUrl = function (name) { return apiBase + '/' + encodeURIComponent(name); };
+
+    // ---- upload (browse button, header button, drag & drop) ----
+    const input = document.getElementById('file-input');
+    const drop = document.getElementById('drop-zone');
+    async function uploadFiles(files) {
+      if (!files || files.length === 0) return;
+      for (const file of files) {
+        if (file.size > maxBytes) {
+          show(file.name + ' is too large — the cap is 10 MB.', true);
+          return;
+        }
+        show('Uploading ' + file.name + '…', false);
+        const fd = new FormData();
+        fd.append('file', file);
+        let res = await fetch(apiBase, { method: 'POST', body: fd });
+        let data = await res.json().catch(function () { return {}; });
+        if (res.status === 409 && data.exists) {
+          if (!window.confirm(file.name + ' already exists. Overwrite it?')) { show('Upload cancelled.', false); return; }
+          const fd2 = new FormData();
+          fd2.append('file', file);
+          res = await fetch(apiBase + '?overwrite=1', { method: 'POST', body: fd2 });
+          data = await res.json().catch(function () { return {}; });
+        }
+        if (!res.ok || !data.ok) {
+          show(data.error || ('Upload failed (HTTP ' + res.status + ').'), true);
+          return;
+        }
+      }
+      window.location.reload();
+    }
+    const browse = document.getElementById('browse-btn');
+    const headerBtn = document.getElementById('upload-open');
+    if (input) {
+      if (browse) browse.addEventListener('click', function () { input.click(); });
+      if (headerBtn) headerBtn.addEventListener('click', function () { input.click(); });
+      input.addEventListener('change', function () { uploadFiles(Array.from(input.files || [])); });
+    }
+    if (drop) {
+      ['dragenter', 'dragover'].forEach(function (ev) {
+        drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); });
+      });
+      ['dragleave', 'drop'].forEach(function (ev) {
+        drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); });
+      });
+      drop.addEventListener('drop', function (e) {
+        uploadFiles(Array.from((e.dataTransfer && e.dataTransfer.files) || []));
+      });
+    }
+
+    // ---- filter tabs + search ----
+    const tiles = Array.from(document.querySelectorAll('#media-grid .tile'));
+    const tabs = Array.from(document.querySelectorAll('#type-tabs .tab'));
+    const search = document.getElementById('media-search');
+    const noMatch = document.getElementById('no-match');
+    let kind = '';
+    function applyFilter() {
+      const q = (search && search.value ? search.value : '').toLowerCase().trim();
+      let shown = 0;
+      tiles.forEach(function (t) {
+        const hit = (!kind || t.dataset.kind === kind) && (!q || t.dataset.name.toLowerCase().includes(q));
+        t.hidden = !hit;
+        if (hit) shown++;
+      });
+      if (noMatch) noMatch.hidden = shown > 0 || tiles.length === 0;
+    }
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        tabs.forEach(function (t) { t.classList.toggle('on', t === tab); });
+        kind = tab.dataset.type || '';
+        applyFilter();
+      });
+    });
+    if (search) search.addEventListener('input', applyFilter);
+
+    // ---- details side panel ----
+    const side = document.getElementById('media-side');
+    const sPrev = document.getElementById('side-prev');
+    const sName = document.getElementById('side-name');
+    const sMeta = document.getElementById('side-meta');
+    const sUrl = document.getElementById('side-url');
+    const sOpen = document.getElementById('side-open');
+    let selected = '';
+    function fmtBytes(n) {
+      if (n < 1024) return n + ' B';
+      if (n < 1048576) return Math.round(n / 1024) + ' KB';
+      return (n / 1048576).toFixed(1).replace(/\.0$/, '') + ' MB';
+    }
+    tiles.forEach(function (t) {
+      t.addEventListener('click', function () {
+        tiles.forEach(function (x) { x.classList.toggle('sel', x === t); });
+        selected = t.dataset.name;
+        if (!side) return;
+        side.hidden = false;
+        sPrev.innerHTML = '';
+        if (t.dataset.image) {
+          const img = document.createElement('img');
+          img.src = fileUrl(selected);
+          img.alt = selected;
+          sPrev.appendChild(img);
+        } else {
+          sPrev.textContent = 'No preview';
+        }
+        sName.textContent = selected;
+        const d = new Date(t.dataset.uploaded);
+        sMeta.textContent = fmtBytes(Number(t.dataset.size)) + ' · uploaded ' +
+          d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+        sUrl.value = fileUrl(selected);
+        sOpen.href = fileUrl(selected);
+      });
+    });
+    const copyBtn = document.getElementById('copy-url');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async function () {
+        try {
+          await navigator.clipboard.writeText(new URL(sUrl.value, window.location.origin).toString());
+          copyBtn.textContent = 'Copied ✓';
+          setTimeout(function () { copyBtn.textContent = 'Copy'; }, 1500);
+        } catch (err) {
+          show('Copy failed: ' + err.message, true);
+        }
+      });
+    }
+
+    // ---- delete (confirm dialog) ----
+    const dlg = document.getElementById('delete-dialog');
+    const delBtn = document.getElementById('side-delete');
+    if (dlg && delBtn) {
+      const delName = document.getElementById('delete-name');
+      const delMsg = document.getElementById('delete-msg');
+      const delGo = document.getElementById('delete-go');
+      delBtn.addEventListener('click', function () {
+        if (!selected) return;
+        delName.textContent = 'sites/' + slug + '/' + selected;
+        delMsg.hidden = true;
+        delGo.disabled = false;
+        dlg.showModal();
+      });
+      document.getElementById('delete-cancel').addEventListener('click', function () { dlg.close(); });
+      delGo.addEventListener('click', async function () {
+        delGo.disabled = true;
+        try {
+          const res = await fetch(apiBase, {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: selected }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            delMsg.textContent = data.error || ('Delete failed (HTTP ' + res.status + ').');
+            delMsg.hidden = false;
+            delGo.disabled = false;
+          }
+        } catch (err) {
+          delMsg.textContent = 'Delete failed: ' + err.message;
+          delMsg.hidden = false;
+          delGo.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
+
+<style>
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 20px 22px;
+  }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+  .muted code, .dialog-form code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12.5px;
+  }
+  .error {
+    color: #b3261e;
+    background: rgba(179, 38, 30, 0.08);
+    border: 1px solid rgba(179, 38, 30, 0.25);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 13.5px;
+    line-height: 1.55;
+  }
+
+  .drop {
+    border: 1.5px dashed var(--ax-border);
+    border-radius: var(--ax-r-box);
+    background: var(--ax-surface);
+    padding: 18px;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    color: var(--ax-text-2); font-size: 13.5px;
+    margin-bottom: 14px;
+  }
+  .drop.over { border-color: var(--ax-accent); background: #f7f7f7; }
+  .drop svg { width: 18px; height: 18px; color: var(--ax-text-3); }
+  .drop .mut { font-size: 12.5px; color: var(--ax-text-3); }
+  .linkish {
+    background: none; border: none; padding: 0; font: inherit;
+    color: var(--ax-info, #0074e2); font-weight: 600; cursor: pointer;
+  }
+
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 0 0 10px; }
+  .action-msg.is-err { color: var(--ax-error, #c9303a); }
+
+  .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .bar .grow { flex: 1; }
+  .tabs { display: flex; gap: 4px; }
+  .tab {
+    padding: 5px 11px; border-radius: 6px; border: none; background: none;
+    color: var(--ax-text-2); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .tab.on { background: #ececec; color: var(--ax-text); font-weight: 600; }
+  .search {
+    height: 34px; width: 220px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-surface); color: var(--ax-text);
+    font: inherit; font-size: 13px; padding: 0 10px;
+  }
+
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .tile {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: 9px; padding: 6px; cursor: pointer; text-align: left;
+    font: inherit; display: block; width: 100%;
+  }
+  .tile.sel { border-color: var(--ax-accent); box-shadow: 0 0 0 2px rgba(20,110,245,.18); }
+  .timg {
+    display: block; aspect-ratio: 4 / 3; border-radius: 5px; position: relative;
+    background: #ececec; overflow: hidden;
+  }
+  .timg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .noimg {
+    display: grid; place-items: center; height: 100%;
+    color: var(--ax-text-3); font-size: 13px; font-weight: 600;
+  }
+  .ttype {
+    position: absolute; left: 6px; bottom: 6px;
+    font-size: 10px; font-weight: 600; letter-spacing: .03em;
+    color: var(--ax-text-2); background: rgba(255,255,255,.85);
+    border-radius: 3px; padding: 1px 5px;
+  }
+  .tname {
+    display: block; font-size: 12px; color: var(--ax-text-2);
+    padding: 7px 3px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  .side {
+    background: var(--ax-surface); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box); padding: 14px; position: sticky; top: 24px;
+  }
+  .prev {
+    aspect-ratio: 16 / 9; background: #ececec; border-radius: 7px;
+    margin-bottom: 12px; display: grid; place-items: center;
+    color: var(--ax-text-3); font-size: 13px; overflow: hidden;
+  }
+  .prev :global(img) { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .fn { font-weight: 600; font-size: 13.5px; word-break: break-all; }
+  .meta { color: var(--ax-text-3); font-size: 12.5px; margin: 3px 0 14px; }
+  .f label { display: block; font-size: 12px; color: var(--ax-text-2); margin-bottom: 5px; }
+  .f .mut { color: var(--ax-text-3); font-weight: 400; }
+  .urlrow { display: flex; gap: 6px; }
+  .urlrow input {
+    flex: 1; min-width: 0; height: 30px; padding: 0 8px;
+    border: 1px solid var(--ax-border); border-radius: 6px;
+    background: var(--ax-bg); color: var(--ax-text-2); font-size: 12px;
+  }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .hint { font-size: 12px; color: var(--ax-text-3); margin: 6px 0 0; line-height: 1.5; }
+  .act { display: flex; gap: 8px; margin-top: 14px; }
+  .btn.sm { min-height: 30px; padding: 4px 11px; font-size: 12.5px; }
+  .btn.danger { color: var(--ax-error, #c9303a); }
+  .empty-filter { margin-top: 12px; }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text);
+    width: min(92vw, 440px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .form-msg { font-size: 13px; margin: 0; }
+  .form-msg.err { color: var(--ax-error, #c9303a); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+  .danger-btn {
+    color: var(--ax-error);
+    border-color: color-mix(in srgb, var(--ax-error) 55%, var(--ax-border));
+  }
+</style>

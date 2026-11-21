@@ -24,6 +24,15 @@
   "kv_namespaces": [
     { "binding": "DATA", "id": "80d67f78d6074f978187edbfc27f2ac1" },
     { "binding": "SESSION", "id": "31d3e166f17b4f10be17455df572f952" }
+  ],
+
+  // --- R2 media library ---
+  // One bucket for the whole fleet; per-site objects live under the key prefix
+  // `sites/<slug>/`. Created live via `wrangler r2 bucket create website-hq-media`
+  // (the account token has Workers R2 Storage: Edit). Served through the
+  // auth-gated /api/sites/[site]/media/[...key] route — not public (yet).
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "website-hq-media" }
   ]
 
   // --- D1 (blocked): the provided API token returns `10000 Authentication
