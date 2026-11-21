@@ -218,6 +218,20 @@ const openNew = Astro.url.searchParams.get('new') === '1';
         </form>
       </dialog>
 
+      <dialog class="dialog" id="status-page-dialog">
+        <form class="dialog-form" method="dialog">
+          <h2 id="status-page-title">Change status?</h2>
+          <p class="muted">
+            This commits a status change to <strong>{record.repo.branch}</strong> on
+            <strong> {record.repo.fullName}</strong>.
+          </p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="status-page-cancel">Cancel</button>
+            <button type="button" class="btn primary" id="status-page-go">Confirm — commit</button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog class="dialog" id="delete-page-dialog">
         <form class="dialog-form" method="dialog">
           <h2>Delete page?</h2>
@@ -369,34 +383,60 @@ const openNew = Astro.url.searchParams.get('new') === '1';
       window.history.replaceState(null, '', window.location.pathname);
     }
 
-    // ---- publish/unpublish toggle (frontmatter commit) ----
+    // ---- publish/unpublish toggle (confirm dialog → frontmatter commit) ----
+    const statusDialog = document.getElementById('status-page-dialog');
+    const statusTitle = document.getElementById('status-page-title');
+    const statusGo = document.getElementById('status-page-go');
+    let pendingStatus = null;
+
+    async function commitStatusChange(job) {
+      job.btn.disabled = true;
+      renderMsg(pageMsg, (job.next === 'published' ? 'Publishing ' : 'Unpublishing ') + job.path + '…', false);
+      try {
+        const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: job.path, status: job.next }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (res.ok && data.ok) {
+          window.location.reload();
+        } else {
+          renderMsg(pageMsg, data.error || ('Status change failed (HTTP ' + res.status + ').'), true);
+          job.btn.disabled = false;
+        }
+      } catch (err) {
+        renderMsg(pageMsg, 'Status change failed: ' + err.message, true);
+        job.btn.disabled = false;
+      }
+    }
+
     document.querySelectorAll('[data-toggle-status]').forEach(function (btn) {
-      btn.addEventListener('click', async function () {
+      btn.addEventListener('click', function () {
         const tr = btn.closest('tr');
         const path = tr && tr.dataset.path;
         const next = btn.dataset.next;
-        if (!path || !next) return;
-        btn.disabled = true;
-        renderMsg(pageMsg, (next === 'published' ? 'Publishing ' : 'Unpublishing ') + path + '…', false);
-        try {
-          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
-            method: 'PATCH',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ path: path, status: next }),
-          });
-          const data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.ok) {
-            window.location.reload();
-          } else {
-            renderMsg(pageMsg, data.error || ('Status change failed (HTTP ' + res.status + ').'), true);
-            btn.disabled = false;
-          }
-        } catch (err) {
-          renderMsg(pageMsg, 'Status change failed: ' + err.message, true);
-          btn.disabled = false;
-        }
+        if (!path || !next || !statusDialog) return;
+        const titleCell = tr.querySelector('.title');
+        const pageTitle = (titleCell && titleCell.textContent.trim()) || path;
+        pendingStatus = { btn: btn, path: path, next: next };
+        statusTitle.textContent =
+          (next === 'published' ? 'Publish' : 'Unpublish') + " '" + pageTitle + "'?";
+        statusDialog.showModal();
       });
     });
+    if (statusDialog) {
+      document.getElementById('status-page-cancel').addEventListener('click', function () {
+        pendingStatus = null;
+        statusDialog.close();
+      });
+      statusGo.addEventListener('click', function () {
+        const job = pendingStatus;
+        pendingStatus = null;
+        statusDialog.close();
+        if (job) commitStatusChange(job);
+      });
+    }
 
     // ---- delete (confirm dialog → delete-file commit) ----
     const delDialog = document.getElementById('delete-page-dialog');

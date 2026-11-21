@@ -58,7 +58,7 @@ const docTitle = documentTitle ?? `${site.name} · ${title}`;
     grid-template-columns: 240px minmax(0, 1fr);
     grid-template-areas: 'sidebar main';
     min-height: 100vh;
-    min-width: 1240px;
+    min-width: 1024px;
   }
   .main {
     grid-area: main;
@@ -89,6 +89,9 @@ const docTitle = documentTitle ?? `${site.name} · ${title}`;
     transition: background .125s;
   }
   .btn:hover { background: #f7f7f7; }
+  /* `display: inline-flex` above beats the UA's [hidden]{display:none} — restore
+   * it so JS-toggled buttons (e.g. Generate vs Rotate secret) truly hide. */
+  .btn[hidden] { display: none; }
   .btn.primary {
     background: var(--ax-accent);
     border-color: var(--ax-accent);

@@ -88,7 +88,7 @@ const config = file
       <div class="grow"></div>
       <div class="seg" role="tablist" aria-label="Editor mode">
         <span class="on" role="tab" aria-selected="true">Builder</span>
-        {rawHref ? <a role="tab" href={rawHref}>Raw</a> : <span role="tab">Raw</span>}
+        {rawHref ? <a role="tab" id="bld-raw" href={rawHref}>Raw</a> : <span role="tab">Raw</span>}
       </div>
       <div class="grow"></div>
       <span class="count" id="bld-count" role="status" aria-live="polite">No changes</span>
@@ -234,6 +234,9 @@ const config = file
     let prefix = '';
     let blocks: Block[] = [];
     let selected = -1;
+    // False when the round-trip guard fails (file can't be split safely) —
+    // then nothing is editable here, so navigation must never be blocked.
+    let splitOk = true;
 
     const KIND_LABEL: Record<BlockKind, string> = {
       heading: 'Heading',
@@ -260,8 +263,10 @@ const config = file
         saveBtn.disabled = true;
         stackEl.innerHTML = '';
         previewEl.textContent = '';
+        splitOk = false;
         return false;
       }
+      splitOk = true;
       return true;
     }
 
@@ -574,6 +579,29 @@ const config = file
       }
     });
 
+    // ---- unsaved-changes guard ----
+    // The "Raw" toggle navigates to /edit with the ORIGINAL file content, so a
+    // dirty builder would silently lose edits. Intercept it with a confirm when
+    // dirty (clean pass-through otherwise), and back it up with beforeunload
+    // for every other navigation (close tab, back, sidebar links).
+    const isDirty = () => splitOk && currentContent() !== origContent;
+    let confirmedLeave = false;
+    const rawLink = document.getElementById('bld-raw');
+    rawLink?.addEventListener('click', (ev) => {
+      if (!isDirty()) return; // no changes → clean pass-through
+      if (window.confirm('You have unsaved changes — discard them and open the raw editor?')) {
+        confirmedLeave = true; // skip the beforeunload double-prompt
+      } else {
+        ev.preventDefault();
+      }
+    });
+    window.addEventListener('beforeunload', (ev) => {
+      if (confirmedLeave || !isDirty()) return;
+      ev.preventDefault();
+      // Legacy channel for the generic browser prompt.
+      ev.returnValue = '';
+    });
+
     if (loadFrom(origContent)) renderAll();
   }
 </script>
@@ -583,7 +611,7 @@ const config = file
     display: flex;
     flex-direction: column;
     height: 100vh;
-    min-width: 1240px;
+    min-width: 1024px;
     background: var(--ax-bg);
   }
 
