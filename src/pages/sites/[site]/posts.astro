@@ -2,21 +2,25 @@
 /**
  * Per-site Blog posts section — route /sites/[site]/posts.
  *
- * Renders the REAL blog/content entries read from the connected repo's tree
- * (shared helper src/lib/sitemap-data.ts — same KV-cached GitLab/GitHub data
- * the sitemap diagram uses). "Posts" = content-collection entries in a
- * blog-like collection (src/content/blog, content/blog, posts/, news/, …) as
- * identified by the route mapping. Each row links to the source file on the
- * provider (GitLab `/-/blob/`, GitHub `/blob/`).
+ * Mirrors site-posts.mockup.html: status tabs (All/Published/Drafts) with REAL
+ * counts, a Category filter with categories derived from the posts' actual
+ * frontmatter across the repo (content-meta scan, KV-cached), search, and the
+ * content verbs:
+ *   - "+ New post"   : dialog → generated path (existing post dir / layout
+ *                      default) → create commit with title/status/date frontmatter.
+ *   - Publish toggle : frontmatter flip via PATCH /api/…/content.
+ *   - Delete         : confirm dialog → provider delete-file commit.
+ * Writes go through the content-commit path (403-honest with today's read-only
+ * token, linking /settings).
  *
- * Honesty rules: provider errors render as a VISIBLE error panel; the empty
- * state only shows when the repo genuinely has no blog posts — and says so.
- * No mock data. Auth: gated by src/middleware.ts.
+ * Honesty: zero posts = a true empty state (and the category filter is simply
+ * absent — no invented categories). Provider errors are visible. No mock data.
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
 import { getEnv } from '../../../lib/env';
 import { getSitemapForSite, isPostPage, repoFileUrl } from '../../../lib/sitemap-data';
+import { getContentMeta, type ContentFileMeta } from '../../../lib/content-meta';
 import { editPageHref } from '../../../lib/repo-urls';
 import type { SitemapPage } from '../../../sitemap/types';
 
@@ -41,14 +45,34 @@ const site: SiteSummary = {
 
 const posts: SitemapPage[] = result.ok ? result.sitemap.pages.filter(isPostPage) : [];
 
+// REAL frontmatter meta (status/category/date) for the posts.
+let metaFiles: Record<string, ContentFileMeta> = {};
+if (result.ok && record.repo && posts.length > 0) {
+  const metaRes = await getContentMeta(env, record, posts.map((p) => p.sourceFile!));
+  if (metaRes.ok) metaFiles = metaRes.meta.files;
+}
+const metaOf = (p: SitemapPage): ContentFileMeta | null =>
+  (p.sourceFile && metaFiles[p.sourceFile]) || null;
+
+// Real categories across the repo's posts — derived, never invented.
+const categories = [...new Set(
+  posts.map((p) => metaOf(p)?.category).filter((c): c is string => Boolean(c)),
+)].sort((a, b) => a.localeCompare(b));
+
+const publishedCount = posts.filter((p) => metaOf(p)?.status === 'published').length;
+const draftCount = posts.filter((p) => metaOf(p)?.status === 'draft').length;
+
 const repo = record?.repo ?? null;
 const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : null);
+const openNew = Astro.url.searchParams.get('new') === '1';
 ---
 
 <SiteDashboardLayout site={site} title="Blog posts" activePage="posts">
-  <section class="panel">
-    <h2>Blog posts</h2>
+  <button slot="header-actions" type="button" class="btn primary" id="new-post-open" disabled={!record.repo}>
+    + New post
+  </button>
 
+  <section class="panel">
     {!record ? (
       <p class="error">Unknown site "{slug}".</p>
     ) : !record.repo ? (
@@ -66,56 +90,377 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
         This repo has no blog posts — <strong>{record.repo.fullName}</strong>
         {' '}({record.repo.branch}) has no entries under a blog-like content
         collection (<code>src/content/blog</code>, <code>content/blog</code>,
-        {' '}<code>posts/</code>, …).
+        {' '}<code>posts/</code>, …). No posts also means no categories to filter.
       </p>
     ) : (
       <>
+        <div class="toolbar">
+          <div class="tabs" id="status-tabs" role="tablist" aria-label="Filter by status">
+            <button type="button" class="tab on" data-status="">All <b>{posts.length}</b></button>
+            <button type="button" class="tab" data-status="published">Published <b>{publishedCount}</b></button>
+            <button type="button" class="tab" data-status="draft">Drafts <b>{draftCount}</b></button>
+          </div>
+          <div class="grow"></div>
+          <input
+            type="search"
+            id="post-search"
+            class="search"
+            placeholder="Search posts"
+            aria-label="Search posts"
+          />
+          {categories.length > 0 && (
+            <select id="category-filter" class="sel" aria-label="Filter by category">
+              <option value="">Category: All</option>
+              {categories.map((c) => (
+                <option value={c}>{c}</option>
+              ))}
+            </select>
+          )}
+        </div>
         <p class="muted src-note">
-          {posts.length} post{posts.length === 1 ? '' : 's'} read from
-          {' '}<strong>{record.repo.fullName}</strong> ({record.repo.branch}).
+          Read from <strong>{record.repo.fullName}</strong> ({record.repo.branch});
+          status, category and date come from each post's real frontmatter.
+          {categories.length === 0 && ' No categories found in any post frontmatter.'}
         </p>
-        <table class="rows">
+        <p class="action-msg" id="posts-msg" role="status" hidden></p>
+        <table class="rows" id="posts-table">
           <thead>
             <tr>
               <th>Title</th>
               <th>Path</th>
-              <th>Collection</th>
+              <th>Category</th>
+              <th>Date</th>
               <th>Status</th>
               <th>Source file</th>
               <th><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
-            {posts.map((p) => (
-              <tr>
-                <td class="title">{p.title}</td>
-                <td><code class="path">{p.path}</code></td>
-                <td>{p.collection ?? '—'}</td>
-                <td><span class={`status status-${p.status}`}>{p.status}</span></td>
-                <td>
-                  {fileLink(p) ? (
-                    <a class="file" href={fileLink(p)} target="_blank" rel="noopener noreferrer">
-                      {p.sourceFile}
-                    </a>
-                  ) : (
-                    <span class="muted">—</span>
-                  )}
-                </td>
-                <td>
-                  {editPageHref(slug, p.sourceFile) ? (
-                    <a class="edit" href={editPageHref(slug, p.sourceFile)}>Edit</a>
-                  ) : (
-                    <span class="muted">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {posts.map((p) => {
+              const m = metaOf(p);
+              return (
+                <tr
+                  data-title={`${(m?.title || p.title).toLowerCase()} ${p.path.toLowerCase()}`}
+                  data-status={m ? m.status : ''}
+                  data-category={m?.category ?? ''}
+                  data-path={p.sourceFile}
+                >
+                  <td class="title">{m?.title || p.title}</td>
+                  <td><code class="path">{p.path}</code></td>
+                  <td>{m?.category ?? <span class="muted">—</span>}</td>
+                  <td class="date">{m?.date ?? <span class="muted">—</span>}</td>
+                  <td>
+                    {m ? (
+                      <span class={`pill pill-${m.status}`}>{m.status === 'published' ? 'Published' : 'Draft'}</span>
+                    ) : (
+                      <span class="muted" title="Frontmatter not readable for this file">—</span>
+                    )}
+                  </td>
+                  <td>
+                    {fileLink(p) ? (
+                      <a class="file" href={fileLink(p)} target="_blank" rel="noopener noreferrer">
+                        {p.sourceFile}
+                      </a>
+                    ) : (
+                      <span class="muted">—</span>
+                    )}
+                  </td>
+                  <td class="actions-cell">
+                    {editPageHref(slug, p.sourceFile) && (
+                      <a class="row-btn" href={editPageHref(slug, p.sourceFile)}>Edit</a>
+                    )}
+                    {m && (
+                      <button
+                        type="button"
+                        class="row-btn"
+                        data-toggle-status
+                        data-next={m.status === 'published' ? 'draft' : 'published'}
+                      >{m.status === 'published' ? 'Unpublish' : 'Publish'}</button>
+                    )}
+                    <button type="button" class="row-btn danger" data-delete>Delete</button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        <p class="muted empty-filter" id="no-match" hidden>No posts match the current search/filter.</p>
       </>
     )}
   </section>
+
+  {record.repo && (
+    <>
+      <dialog class="dialog" id="new-post-dialog">
+        <form class="dialog-form" method="dialog">
+          <h2>New post</h2>
+          <p class="muted">
+            Creates a real commit on <strong>{record.repo.fullName}</strong>
+            {' '}({record.repo.branch}) with title/status/date frontmatter.
+            {posts.length === 0 &&
+              ' Note: this repo has no rendered blog yet — the file is committed but will not appear on the live site until a blog route renders it.'}
+          </p>
+          <label>
+            Title
+            <input id="new-post-title" type="text" maxlength="160" autocomplete="off" placeholder="Post title" />
+          </label>
+          <p class="path-preview" id="new-post-path" aria-live="polite"></p>
+          <label>
+            Category <span class="opt">(optional)</span>
+            <input id="new-post-category" type="text" maxlength="60" autocomplete="off" list="known-categories" />
+          </label>
+          {categories.length > 0 && (
+            <datalist id="known-categories">
+              {categories.map((c) => (
+                <option value={c} />
+              ))}
+            </datalist>
+          )}
+          <label>
+            Status
+            <select id="new-post-status">
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+            </select>
+          </label>
+          <p class="form-msg err" id="new-post-msg" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="new-post-cancel">Cancel</button>
+            <button type="button" class="btn primary" id="new-post-go" disabled>Create post</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="dialog" id="delete-post-dialog">
+        <form class="dialog-form" method="dialog">
+          <h2>Delete post?</h2>
+          <p class="muted">
+            This commits a file DELETION of <code id="delete-post-path"></code> on
+            <strong> {record.repo.fullName}</strong> ({record.repo.branch}). The file
+            stays recoverable in git history.
+          </p>
+          <p class="form-msg err" id="delete-post-msg" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="delete-post-cancel">Cancel</button>
+            <button type="button" class="btn danger-btn" id="delete-post-go">Delete — commit removal</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  )}
 </SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: slug ?? '', openNew }}>
+  (function () {
+    function renderMsg(el, text, isErr) {
+      if (!el) return;
+      el.textContent = '';
+      el.classList.toggle('is-err', Boolean(isErr));
+      const parts = String(text).split('/settings');
+      parts.forEach(function (part, i) {
+        if (i > 0) {
+          const a = document.createElement('a');
+          a.href = '/settings';
+          a.textContent = 'Settings';
+          el.append(a);
+        }
+        el.append(part);
+      });
+      el.hidden = false;
+    }
+    const postsMsg = document.getElementById('posts-msg');
+
+    // ---- tabs + search + category filter ----
+    const tabs = Array.from(document.querySelectorAll('#status-tabs .tab'));
+    const search = document.getElementById('post-search');
+    const catSel = document.getElementById('category-filter');
+    const rows = Array.from(document.querySelectorAll('#posts-table tbody tr'));
+    const noMatch = document.getElementById('no-match');
+    let activeStatus = '';
+    function applyFilter() {
+      const q = (search && search.value ? search.value : '').toLowerCase().trim();
+      const cat = catSel ? catSel.value : '';
+      let shown = 0;
+      rows.forEach(function (tr) {
+        const hit =
+          (!q || (tr.dataset.title || '').includes(q)) &&
+          (!activeStatus || tr.dataset.status === activeStatus) &&
+          (!cat || tr.dataset.category === cat);
+        tr.hidden = !hit;
+        if (hit) shown++;
+      });
+      if (noMatch) noMatch.hidden = shown > 0 || rows.length === 0;
+    }
+    tabs.forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        tabs.forEach(function (t) { t.classList.toggle('on', t === tab); });
+        activeStatus = tab.dataset.status || '';
+        applyFilter();
+      });
+    });
+    if (search) search.addEventListener('input', applyFilter);
+    if (catSel) catSel.addEventListener('change', applyFilter);
+
+    // ---- "+ New post" dialog with live path preview ----
+    const openBtn = document.getElementById('new-post-open');
+    const dialog = document.getElementById('new-post-dialog');
+    if (openBtn && dialog) {
+      const titleIn = document.getElementById('new-post-title');
+      const pathEl = document.getElementById('new-post-path');
+      const goBtn = document.getElementById('new-post-go');
+      const msgEl = document.getElementById('new-post-msg');
+      let previewTimer = null;
+
+      function openDialog() {
+        titleIn.value = '';
+        document.getElementById('new-post-category').value = '';
+        pathEl.textContent = '';
+        msgEl.hidden = true;
+        goBtn.disabled = true;
+        dialog.showModal();
+        titleIn.focus();
+      }
+      openBtn.addEventListener('click', openDialog);
+      if (openNew && !openBtn.disabled) openDialog();
+      document.getElementById('new-post-cancel').addEventListener('click', function () {
+        dialog.close();
+      });
+
+      titleIn.addEventListener('input', function () {
+        goBtn.disabled = true;
+        if (previewTimer) clearTimeout(previewTimer);
+        const title = titleIn.value.trim();
+        if (!title) { pathEl.textContent = ''; return; }
+        pathEl.textContent = 'Resolving path…';
+        previewTimer = setTimeout(async function () {
+          try {
+            const res = await fetch(
+              '/api/sites/' + encodeURIComponent(slug) + '/content-new?kind=post&title=' +
+                encodeURIComponent(title),
+            );
+            const data = await res.json().catch(function () { return {}; });
+            if (res.ok && data.ok) {
+              pathEl.textContent = 'Will be created as ' + data.path + ' on ' + data.branch;
+              goBtn.disabled = false;
+              msgEl.hidden = true;
+            } else {
+              pathEl.textContent = '';
+              renderMsg(msgEl, data.error || ('Could not resolve a path (HTTP ' + res.status + ').'), true);
+            }
+          } catch (err) {
+            pathEl.textContent = '';
+            renderMsg(msgEl, 'Path preview failed: ' + err.message, true);
+          }
+        }, 350);
+      });
+
+      goBtn.addEventListener('click', async function () {
+        goBtn.disabled = true;
+        msgEl.hidden = true;
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content-new', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              kind: 'post',
+              title: titleIn.value.trim(),
+              status: document.getElementById('new-post-status').value,
+              category: document.getElementById('new-post-category').value.trim(),
+            }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.href = window.location.pathname + '?created=' + encodeURIComponent(data.path);
+          } else {
+            renderMsg(msgEl, data.error || ('Create failed (HTTP ' + res.status + ').'), true);
+            goBtn.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(msgEl, 'Create failed: ' + err.message, true);
+          goBtn.disabled = false;
+        }
+      });
+    }
+
+    const created = new URLSearchParams(window.location.search).get('created');
+    if (created && postsMsg) {
+      renderMsg(postsMsg, 'Created ' + created + ' ✓ (committed to the repo).', false);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    // ---- publish/unpublish toggle ----
+    document.querySelectorAll('[data-toggle-status]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        const tr = btn.closest('tr');
+        const path = tr && tr.dataset.path;
+        const next = btn.dataset.next;
+        if (!path || !next) return;
+        btn.disabled = true;
+        renderMsg(postsMsg, (next === 'published' ? 'Publishing ' : 'Unpublishing ') + path + '…', false);
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: path, status: next }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            renderMsg(postsMsg, data.error || ('Status change failed (HTTP ' + res.status + ').'), true);
+            btn.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(postsMsg, 'Status change failed: ' + err.message, true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // ---- delete ----
+    const delDialog = document.getElementById('delete-post-dialog');
+    if (delDialog) {
+      const delPath = document.getElementById('delete-post-path');
+      const delMsg = document.getElementById('delete-post-msg');
+      const delGo = document.getElementById('delete-post-go');
+      let pendingPath = '';
+      document.querySelectorAll('[data-delete]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const tr = btn.closest('tr');
+          pendingPath = (tr && tr.dataset.path) || '';
+          if (!pendingPath) return;
+          delPath.textContent = pendingPath;
+          delMsg.hidden = true;
+          delGo.disabled = false;
+          delDialog.showModal();
+        });
+      });
+      document.getElementById('delete-post-cancel').addEventListener('click', function () {
+        delDialog.close();
+      });
+      delGo.addEventListener('click', async function () {
+        delGo.disabled = true;
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: pendingPath }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            renderMsg(delMsg, data.error || ('Delete failed (HTTP ' + res.status + ').'), true);
+            delGo.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(delMsg, 'Delete failed: ' + err.message, true);
+          delGo.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
 
 <style>
   .panel {
@@ -124,7 +469,6 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     border-radius: var(--ax-r-box);
     padding: 20px 22px;
   }
-  .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
   .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
   .muted strong { color: var(--ax-text); }
   .error {
@@ -137,7 +481,38 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     line-height: 1.55;
   }
   .error strong { font-weight: 700; }
-  .src-note { margin-bottom: 12px; }
+
+  .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+  .toolbar .grow { flex: 1; }
+  .tabs { display: flex; gap: 4px; }
+  .tab {
+    padding: 5px 11px;
+    border: 0;
+    border-radius: var(--ax-r-el, 6px);
+    background: transparent;
+    color: var(--ax-text-2);
+    font: inherit; font-size: 13px;
+    cursor: pointer;
+  }
+  .tab b { font-weight: 600; color: var(--ax-text-3); margin-left: 4px; }
+  .tab.on { background: var(--ax-accent-muted, #e3e3e3); color: var(--ax-text); font-weight: 500; }
+  .search, .sel {
+    height: 34px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    font: inherit; font-size: 13px;
+    padding: 0 10px;
+  }
+  .search { width: 200px; }
+  .src-note { margin-bottom: 10px; }
+  .empty-filter { margin-top: 12px; }
+
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 0 0 10px; }
+  .action-msg.is-err { color: var(--ax-error); }
+  :global(.action-msg a), :global(.form-msg a) { color: var(--ax-info); }
+
   .rows { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .rows th {
     text-align: left;
@@ -156,25 +531,22 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
   }
   .rows tr:last-child td { border-bottom: none; }
   .title { font-weight: 600; }
+  .date { white-space: nowrap; color: var(--ax-text-2); }
   code.path {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
     color: var(--ax-text-2);
   }
-  .status {
+  .pill {
     display: inline-block;
     font-size: 11.5px;
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    border: 1px solid var(--ax-border);
-    color: var(--ax-text-2);
+    white-space: nowrap;
   }
-  .status-published {
-    color: #1a7f37;
-    border-color: rgba(26, 127, 55, 0.35);
-    background: rgba(26, 127, 55, 0.08);
-  }
+  .pill-published { background: var(--ax-success-muted, #e4f1de); color: var(--ax-success, #198100); }
+  .pill-draft { background: #f1f5f9; color: #475569; }
   a.file {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
@@ -183,17 +555,63 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     word-break: break-all;
   }
   a.file:hover { text-decoration: underline; }
-  a.edit {
+  .actions-cell { white-space: nowrap; }
+  .row-btn {
+    display: inline-block;
     font-size: 12.5px;
     font-weight: 600;
     color: var(--ax-accent, #4f6df5);
     text-decoration: none;
+    background: var(--ax-surface);
     border: 1px solid var(--ax-border);
     border-radius: var(--ax-r-el, 6px);
     padding: 3px 10px;
-    white-space: nowrap;
+    margin-right: 6px;
+    cursor: pointer;
+    font-family: inherit;
   }
-  a.edit:hover { background: var(--ax-hover, #f5f5f5); }
+  .row-btn:hover:not(:disabled) { background: var(--ax-hover, #f5f5f5); }
+  .row-btn:disabled { opacity: .55; cursor: default; }
+  .row-btn.danger { color: var(--ax-error, #c9303a); }
+  .danger-btn {
+    color: var(--ax-error);
+    border-color: color-mix(in srgb, var(--ax-error) 55%, var(--ax-border));
+  }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text);
+    width: min(92vw, 460px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .dialog-form .opt { color: var(--ax-text-3); font-weight: 400; }
+  .dialog-form input, .dialog-form select {
+    height: 38px; padding: 0 12px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 14px;
+  }
+  .dialog-form code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .path-preview {
+    font-family: ui-monospace, monospace;
+    font-size: 12.5px;
+    color: var(--ax-text-2);
+    min-height: 1.2em;
+    margin: 0;
+  }
+  .form-msg { font-size: 13px; color: var(--ax-text-2); margin: 0; }
+  .form-msg.err, .form-msg.is-err { color: var(--ax-error); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+  .btn {
+    height: 36px; padding: 0 14px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
   .sr-only {
     position: absolute;
     width: 1px; height: 1px;

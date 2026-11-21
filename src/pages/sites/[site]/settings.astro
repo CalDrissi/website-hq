@@ -2,17 +2,26 @@
 /**
  * Per-site Settings section — route /sites/[site]/settings.
  *
- * - Edit site: rename + change the production URL (PATCH /api/sites/[slug]).
- * - Connections: the site's real repo + Cloudflare connections (KV store).
- *   True empty state when a connection is missing — no mock values.
- * - Danger zone: delete the site from the HQ roster (DELETE /api/sites/[slug]).
- *   HQ-side removal ONLY — the Git repo and the Cloudflare project are never
- *   touched. Confirmation requires typing the site name.
+ * Mirrors site-settings.mockup.html on real data:
+ * - Edit site: rename, production URL, Stacki editor URL (PATCH /api/sites/[slug]).
+ * - Branding: logo/favicon upload — committed to the connected repo through the
+ *   content-commit path (base64, honest 100 KB cap; 403s honestly with today's
+ *   read-only token). Target dir follows the repo (public/ when present).
+ * - Domain & SSL: REAL zone/DNS/cert status from the Cloudflare API for the
+ *   production hostname; when the zone isn't on this account or the token is
+ *   denied, the EXACT error is shown (src/lib/domain-ssl.ts).
+ * - Integrations: repo + Cloudflare + Stacki + CI pipeline state (live repo
+ *   tree via ci-detect). True empty states — no mock values.
+ * - Danger zone: delete the site from the HQ roster (KV only).
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
 import { getSiteBySlug } from '../../../lib/store';
 import { getEnv } from '../../../lib/env';
+import { getDomainSsl, type DomainSslResult } from '../../../lib/domain-ssl';
+import { listRepoTree } from '../../../lib/sitemap-data';
+import { detectCiSetup, type CiDetection } from '../../../lib/ci-detect';
+import { relTime } from '../../../lib/site-health';
 
 export const prerender = false;
 
@@ -31,6 +40,23 @@ const site: SiteSummary = {
   slug,
   allSitesHref: '/',
 };
+
+// --- Domain & SSL (real CF zone/DNS/cert reads; exact denials surfaced) ---
+const domain: DomainSslResult | null = record.url ? await getDomainSsl(env, record) : null;
+
+// --- CI / repo tree (for the Integrations card + the upload target dir) ---
+let ci: CiDetection | null = null;
+let ciError: string | null = null;
+let uploadDir = 'assets';
+if (record.repo) {
+  const tree = await listRepoTree(env, record);
+  if (tree.ok) {
+    ci = detectCiSetup(tree.files);
+    if (tree.files.some((f) => f.replace(/^\/+/, '').startsWith('public/'))) uploadDir = 'public';
+  } else {
+    ciError = tree.error;
+  }
+}
 ---
 
 <SiteDashboardLayout site={site} title="Settings" activePage="settings">
@@ -50,6 +76,19 @@ const site: SiteSummary = {
             placeholder="https://example.com"
             value={record.url}
           />
+        </label>
+        <label>
+          Stacki editor URL
+          <input
+            id="edit-stacki"
+            type="text"
+            placeholder="https://stacki.example.com/sites/…"
+            value={record.stackiUrl ?? ''}
+          />
+          <span class="hint">
+            When set, the dashboard shows "Edit in Stacki ↗". Leave empty to hide
+            the button — there is no fake integration.
+          </span>
         </label>
         <p class="form-msg" id="edit-msg" role="status" hidden></p>
         <div class="form-actions">
@@ -95,6 +134,201 @@ const site: SiteSummary = {
         <p class="muted">No Cloudflare project connected.</p>
       )}
     </div>
+  </section>
+
+  <section class="panel">
+    <h2>Branding</h2>
+    {record.repo ? (
+      <>
+        <p class="muted">
+          Logo / favicon uploads are committed to <strong>{record.repo.fullName}</strong>
+          {' '}({record.repo.branch}) under <code>{uploadDir}/</code> — a real git commit,
+          max 100 KB (SVG, PNG, ICO, JPG, WebP). With a read-only token this fails
+          with the honest 403 below.
+        </p>
+        <div class="upload-row">
+          <input
+            type="file"
+            id="brand-file"
+            accept=".svg,.png,.ico,.jpg,.jpeg,.webp,image/svg+xml,image/png,image/x-icon,image/jpeg,image/webp"
+          />
+          <button type="button" class="btn" id="brand-upload" disabled data-dir={uploadDir}>
+            Upload — commit to repo
+          </button>
+        </div>
+        <p class="form-msg" id="brand-msg" role="status" hidden></p>
+      </>
+    ) : (
+      <p class="muted">No Git repo connected — branding assets are stored as repo commits, so connect a repo first.</p>
+    )}
+  </section>
+
+  <section class="panel">
+    <h2>Domain &amp; SSL</h2>
+    {!record.url ? (
+      <p class="muted">No production URL set — set one above to check its zone, DNS and certificate.</p>
+    ) : !domain ? (
+      <p class="muted">Domain status unavailable.</p>
+    ) : !domain.ok ? (
+      <div>
+        <div class="check"><span class="dot dot-warn"></span><span class="c-label">Zone lookup for {domain.hostname}</span></div>
+        <p class="err-text">{domain.error}</p>
+        {domain.denied && (
+          <p class="muted">
+            This is the exact Cloudflare denial — the current token cannot read
+            this zone. Update the token in <a href="/settings">Settings → Connections</a>.
+          </p>
+        )}
+      </div>
+    ) : (
+      <div>
+        <div class="check">
+          <span class={`dot ${domain.zone.status === 'active' && !domain.zone.paused ? 'dot-ok' : 'dot-warn'}`}></span>
+          <span class="c-label">Zone</span>
+          <span class="c-value">{domain.zone.name} · {domain.zone.status}{domain.zone.paused ? ' · paused' : ''}</span>
+        </div>
+        {domain.dnsError ? (
+          <div class="check">
+            <span class="dot dot-warn"></span>
+            <span class="c-label">DNS</span>
+            <span class="c-value">{domain.dnsError}</span>
+          </div>
+        ) : domain.dns.length > 0 ? (
+          domain.dns.map((r) => (
+            <div class="check">
+              <span class={`dot ${r.proxied ? 'dot-ok' : 'dot-warn'}`}></span>
+              <span class="c-label">DNS {r.type}</span>
+              <span class="c-value">{r.name} → {r.content} · {r.proxied ? 'proxied' : 'DNS only'}</span>
+            </div>
+          ))
+        ) : (
+          <div class="check">
+            <span class="dot dot-warn"></span>
+            <span class="c-label">DNS</span>
+            <span class="c-value">no records for {domain.hostname} in this zone</span>
+          </div>
+        )}
+        {domain.certs ? (
+          domain.certs.length > 0 ? (
+            domain.certs.map((c) => (
+              <div class="check">
+                <span class={`dot ${c.status === 'active' ? 'dot-ok' : 'dot-warn'}`}></span>
+                <span class="c-label">SSL ({c.type})</span>
+                <span class="c-value">
+                  {c.status}
+                  {c.expiresOn && ` · expires ${c.expiresOn.slice(0, 10)}`}
+                </span>
+              </div>
+            ))
+          ) : (
+            <div class="check">
+              <span class="dot dot-warn"></span>
+              <span class="c-label">SSL</span>
+              <span class="c-value">no certificate packs returned</span>
+            </div>
+          )
+        ) : (
+          <div class="check">
+            <span class="dot dot-warn"></span>
+            <span class="c-label">SSL</span>
+            <span class="c-value">{domain.certsError ?? 'certificate read unavailable'}</span>
+          </div>
+        )}
+        <p class="fineprint">Live reads from the Cloudflare API for {domain.hostname} at page load.</p>
+      </div>
+    )}
+  </section>
+
+  <section class="panel">
+    <h2>Integrations</h2>
+    <div class="int-grid">
+      <div class="int">
+        <div class="int-h">
+          <div class="int-ic" style={`background:${record.repo?.provider === 'github' ? '#24292f' : '#fc6d26'}`}>
+            {record.repo?.provider === 'github' ? 'GH' : 'GL'}
+          </div>
+          <div>
+            <div class="int-n">{record.repo ? (record.repo.provider === 'github' ? 'GitHub' : 'GitLab') : 'Git repo'}</div>
+            <div class="int-d">{record.repo ? record.repo.fullName : 'content lives in a Git repo'}</div>
+          </div>
+        </div>
+        <div class="int-f">
+          {record.repo ? (
+            <span class="ok"><span class="dot dot-ok"></span>Connected</span>
+          ) : (
+            <span class="no"><span class="dot dot-off"></span>Not connected</span>
+          )}
+          <a href="/settings">Manage</a>
+        </div>
+      </div>
+      <div class="int">
+        <div class="int-h">
+          <div class="int-ic" style="background:#f38020">CF</div>
+          <div>
+            <div class="int-n">Cloudflare</div>
+            <div class="int-d">{record.cloudflare ? `${record.cloudflare.kind} · ${record.cloudflare.name}` : 'deploys + analytics'}</div>
+          </div>
+        </div>
+        <div class="int-f">
+          {record.cloudflare ? (
+            <span class="ok"><span class="dot dot-ok"></span>Connected</span>
+          ) : (
+            <span class="no"><span class="dot dot-off"></span>Not connected</span>
+          )}
+          <a href="/settings">Manage</a>
+        </div>
+      </div>
+      <div class="int">
+        <div class="int-h">
+          <div class="int-ic" style="background:#6d28d9">ST</div>
+          <div>
+            <div class="int-n">Stacki</div>
+            <div class="int-d">pages &amp; templates editor</div>
+          </div>
+        </div>
+        <div class="int-f">
+          {record.stackiUrl ? (
+            <span class="ok"><span class="dot dot-ok"></span>Configured</span>
+          ) : (
+            <span class="no"><span class="dot dot-off"></span>Not configured</span>
+          )}
+          {record.stackiUrl ? (
+            <a href={record.stackiUrl} target="_blank" rel="noreferrer">Open ↗</a>
+          ) : (
+            <span class="int-hint">set the URL above</span>
+          )}
+        </div>
+      </div>
+      <div class="int">
+        <div class="int-h">
+          <div class="int-ic" style="background:#0a0a0a">CI</div>
+          <div>
+            <div class="int-n">CI pipeline</div>
+            <div class="int-d">
+              {!record.repo
+                ? 'needs a connected repo'
+                : ciError
+                  ? 'repo tree unreadable'
+                  : ci?.hasGitlabCi
+                    ? '.gitlab-ci.yml on ' + record.repo.branch
+                    : 'no pipeline config in the repo'}
+            </div>
+          </div>
+        </div>
+        <div class="int-f">
+          {ci?.hasGitlabCi ? (
+            <span class="ok"><span class="dot dot-ok"></span>Detected</span>
+          ) : (
+            <span class="no"><span class="dot dot-off"></span>Not detected</span>
+          )}
+          <a href={`/sites/${slug}/deploys`}>Set up on Deploys</a>
+        </div>
+      </div>
+    </div>
+    {ciError && <p class="err-text">CI detection: {ciError}</p>}
+    {record.cloudflare?.fetchedAt && (
+      <p class="fineprint">Cloudflare status snapshot {relTime(record.cloudflare.fetchedAt) ?? record.cloudflare.fetchedAt}.</p>
+    )}
   </section>
 
   {record && (
@@ -157,6 +391,7 @@ const site: SiteSummary = {
         e.preventDefault();
         const name = document.getElementById('edit-name').value.trim();
         const url = document.getElementById('edit-url').value.trim();
+        const stackiUrl = document.getElementById('edit-stacki').value.trim();
         msg.hidden = true;
         msg.classList.remove('err');
         const btn = document.getElementById('edit-save');
@@ -165,7 +400,7 @@ const site: SiteSummary = {
           const res = await fetch('/api/sites/' + encodeURIComponent(slug), {
             method: 'PATCH',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ name: name, url: url }),
+            body: JSON.stringify({ name: name, url: url, stackiUrl: stackiUrl }),
           });
           const data = await res.json().catch(function () { return {}; });
           if (res.ok) {
@@ -180,6 +415,80 @@ const site: SiteSummary = {
         } finally {
           btn.disabled = false;
         }
+      });
+    }
+
+    // --- Branding upload (commit to repo via the content API, base64) ---
+    const brandFile = document.getElementById('brand-file');
+    const brandBtn = document.getElementById('brand-upload');
+    const brandMsg = document.getElementById('brand-msg');
+    if (brandFile && brandBtn) {
+      const MAX = 100 * 1024;
+      function showBrand(text, isErr) {
+        brandMsg.textContent = '';
+        brandMsg.classList.toggle('err', Boolean(isErr));
+        const parts = String(text).split('/settings');
+        parts.forEach(function (part, i) {
+          if (i > 0) {
+            const a = document.createElement('a');
+            a.href = '/settings';
+            a.textContent = 'Settings';
+            brandMsg.append(a);
+          }
+          brandMsg.append(part);
+        });
+        brandMsg.hidden = false;
+      }
+      brandFile.addEventListener('change', function () {
+        const f = brandFile.files && brandFile.files[0];
+        brandMsg.hidden = true;
+        if (!f) { brandBtn.disabled = true; return; }
+        if (f.size > MAX) {
+          showBrand('File is ' + Math.round(f.size / 1024) + ' KB — the in-repo asset cap is 100 KB.', true);
+          brandBtn.disabled = true;
+          return;
+        }
+        brandBtn.disabled = false;
+      });
+      brandBtn.addEventListener('click', function () {
+        const f = brandFile.files && brandFile.files[0];
+        if (!f) return;
+        brandBtn.disabled = true;
+        showBrand('Committing ' + f.name + '…', false);
+        const reader = new FileReader();
+        reader.onload = async function () {
+          try {
+            const b64 = String(reader.result).split(',')[1] || '';
+            const safeName = f.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
+            const path = brandBtn.dataset.dir + '/' + safeName;
+            const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                path: path,
+                content: b64,
+                base64: true,
+                upsert: true,
+                message: 'brand(' + safeName + '): upload via Website HQ',
+              }),
+            });
+            const data = await res.json().catch(function () { return {}; });
+            if (res.ok && data.ok) {
+              showBrand('Committed ' + path + (data.commit && data.commit.shortId ? ' (' + data.commit.shortId + ') ✓' : ' ✓'), false);
+            } else {
+              showBrand(data.error || ('Upload failed (HTTP ' + res.status + ').'), true);
+              brandBtn.disabled = false;
+            }
+          } catch (err) {
+            showBrand('Upload failed: ' + err.message, true);
+            brandBtn.disabled = false;
+          }
+        };
+        reader.onerror = function () {
+          showBrand('Could not read the file.', true);
+          brandBtn.disabled = false;
+        };
+        reader.readAsDataURL(f);
       });
     }
 
@@ -258,6 +567,51 @@ const site: SiteSummary = {
   }
   .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
   .btn:disabled { opacity: .55; cursor: default; }
+
+  form label .hint { color: var(--ax-text-3); font-size: 12px; font-weight: 400; }
+  .upload-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 6px; }
+  .upload-row input[type='file'] { font-size: 13px; color: var(--ax-text-2); }
+  :global(.form-msg a) { color: var(--ax-info); }
+
+  .check {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--ax-border);
+    font-size: 13.5px;
+  }
+  .check:last-of-type { border-bottom: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot-ok { background: var(--ax-success, #198100); }
+  .dot-warn { background: #e6b400; }
+  .dot-off { background: #d4d4d4; }
+  .c-label { color: var(--ax-text); }
+  .c-value { margin-left: auto; color: var(--ax-text-2); font-size: 13px; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .err-text { color: var(--ax-error); font-size: 13px; margin: 8px 0; line-height: 1.5; }
+  .err-text + .muted a, .muted a { color: var(--ax-info); }
+  .fineprint { color: var(--ax-text-3); font-size: 11.5px; margin-top: 10px; }
+
+  .int-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+  }
+  .int {
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    padding: 12px 14px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .int-h { display: flex; align-items: center; gap: 10px; }
+  .int-ic {
+    width: 32px; height: 32px; border-radius: 8px;
+    color: #fff; font-size: 12px; font-weight: 700;
+    display: grid; place-items: center; flex: none;
+  }
+  .int-n { font-weight: 600; font-size: 13.5px; }
+  .int-d { color: var(--ax-text-3); font-size: 12px; overflow-wrap: anywhere; }
+  .int-f { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; }
+  .int-f .ok, .int-f .no { display: inline-flex; align-items: center; gap: 6px; color: var(--ax-text-2); }
+  .int-f a { color: var(--ax-info); }
+  .int-hint { color: var(--ax-text-3); }
 
   .panel.danger { border-color: color-mix(in srgb, var(--ax-error) 45%, var(--ax-border)); }
   .danger-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; }

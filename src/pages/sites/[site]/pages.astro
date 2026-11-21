@@ -2,19 +2,25 @@
 /**
  * Per-site Pages section — route /sites/[site]/pages.
  *
- * Renders the REAL list of content pages read from the connected repo's tree
- * (shared helper src/lib/sitemap-data.ts — same KV-cached GitLab/GitHub data
- * the sitemap diagram uses; no HTTP loop back into the Worker). Each row links
- * to the source file on the provider (GitLab `/-/blob/`, GitHub `/blob/`).
+ * Mirrors site-pages.mockup.html: toolbar (search, status filter, count),
+ * table with REAL status/SEO read from each file's frontmatter (content-meta
+ * scan of the connected repo, KV-cached), and real content verbs:
+ *   - "+ New page"   : dialog → generated path fitting the DETECTED repo layout
+ *                      (live preview via /api/…/content-new) → create commit.
+ *   - Publish toggle : frontmatter status flip via PATCH /api/…/content
+ *                      (read-modify-write, preserves every other byte).
+ *   - Delete         : confirm dialog → provider delete-file commit.
+ * All writes go through the content-commit path — with today's read-only
+ * GitLab token they 403 with the exact scope message linking /settings.
  *
- * Honesty rules: provider errors render as a VISIBLE error panel (never a fake
- * empty state); the empty state only shows when the repo genuinely has no
- * pages. No mock data. Auth: gated by src/middleware.ts.
+ * Honesty rules: provider errors render as a VISIBLE error panel; statuses the
+ * scan couldn't read show "—", never a guessed pill. No mock data.
  */
 import SiteDashboardLayout from '../../../layouts/SiteDashboardLayout.astro';
 import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar.astro';
 import { getEnv } from '../../../lib/env';
 import { getSitemapForSite, isPostPage, repoFileUrl } from '../../../lib/sitemap-data';
+import { getContentMeta, type ContentFileMeta } from '../../../lib/content-meta';
 import { editPageHref } from '../../../lib/repo-urls';
 import type { SitemapPage } from '../../../sitemap/types';
 
@@ -45,14 +51,28 @@ const pages: SitemapPage[] = result.ok
     )
   : [];
 
+// REAL per-file frontmatter meta (status, SEO description) from the repo.
+let metaFiles: Record<string, ContentFileMeta> = {};
+if (result.ok && record.repo && pages.length > 0) {
+  const metaRes = await getContentMeta(env, record, pages.map((p) => p.sourceFile!));
+  if (metaRes.ok) metaFiles = metaRes.meta.files;
+}
+
 const repo = record?.repo ?? null;
 const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : null);
+const metaOf = (p: SitemapPage): ContentFileMeta | null =>
+  (p.sourceFile && metaFiles[p.sourceFile]) || null;
+
+const draftCount = pages.filter((p) => metaOf(p)?.status === 'draft').length;
+const openNew = Astro.url.searchParams.get('new') === '1';
 ---
 
 <SiteDashboardLayout site={site} title="Pages" activePage="pages">
-  <section class="panel">
-    <h2>Pages</h2>
+  <button slot="header-actions" type="button" class="btn primary" id="new-page-open" disabled={!record.repo}>
+    + New page
+  </button>
 
+  <section class="panel">
     {!record ? (
       <p class="error">Unknown site "{slug}".</p>
     ) : !record.repo ? (
@@ -72,50 +92,353 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
       </p>
     ) : (
       <>
+        <div class="toolbar">
+          <input
+            type="search"
+            id="page-search"
+            class="search"
+            placeholder="Search pages"
+            aria-label="Search pages"
+          />
+          <select id="status-filter" class="sel" aria-label="Filter by status">
+            <option value="">Status: All</option>
+            <option value="published">Published</option>
+            <option value="draft">Draft</option>
+          </select>
+          <div class="grow"></div>
+          <span class="count" id="page-count">
+            {pages.length} page{pages.length === 1 ? '' : 's'}{draftCount > 0 ? ` · ${draftCount} draft${draftCount === 1 ? '' : 's'}` : ''}
+          </span>
+        </div>
         <p class="muted src-note">
-          {pages.length} page{pages.length === 1 ? '' : 's'} read from
-          {' '}<strong>{record.repo.fullName}</strong> ({record.repo.branch}).
+          Read from <strong>{record.repo.fullName}</strong> ({record.repo.branch});
+          status and SEO come from each file's real frontmatter.
         </p>
-        <table class="rows">
+        <p class="action-msg" id="pages-msg" role="status" hidden></p>
+        <table class="rows" id="pages-table">
           <thead>
             <tr>
               <th>Title</th>
               <th>Path</th>
               <th>Status</th>
+              <th>SEO</th>
               <th>Source file</th>
               <th><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>
-            {pages.map((p) => (
-              <tr>
-                <td class="title">{p.title}</td>
-                <td><code class="path">{p.path}</code></td>
-                <td><span class={`status status-${p.status}`}>{p.status}</span></td>
-                <td>
-                  {fileLink(p) ? (
-                    <a class="file" href={fileLink(p)} target="_blank" rel="noopener noreferrer">
-                      {p.sourceFile}
-                    </a>
-                  ) : (
-                    <span class="muted">—</span>
-                  )}
-                </td>
-                <td>
-                  {editPageHref(slug, p.sourceFile) ? (
-                    <a class="edit" href={editPageHref(slug, p.sourceFile)}>Edit</a>
-                  ) : (
-                    <span class="muted">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
+            {pages.map((p) => {
+              const m = metaOf(p);
+              return (
+                <tr
+                  data-title={`${(m?.title || p.title).toLowerCase()} ${p.path.toLowerCase()}`}
+                  data-status={m ? m.status : ''}
+                  data-path={p.sourceFile}
+                >
+                  <td class="title">{m?.title || p.title}</td>
+                  <td><code class="path">{p.path}</code></td>
+                  <td>
+                    {m ? (
+                      <span class={`pill pill-${m.status}`} data-status-pill>{m.status === 'published' ? 'Published' : 'Draft'}</span>
+                    ) : (
+                      <span class="muted" title="Frontmatter not readable for this file">—</span>
+                    )}
+                  </td>
+                  <td>
+                    {m ? (
+                      <span class={`seo ${m.hasDescription ? 'seo-good' : 'seo-warn'}`}>
+                        <span class="dot"></span>{m.hasDescription ? 'Good' : 'No meta'}
+                      </span>
+                    ) : (
+                      <span class="muted">—</span>
+                    )}
+                  </td>
+                  <td>
+                    {fileLink(p) ? (
+                      <a class="file" href={fileLink(p)} target="_blank" rel="noopener noreferrer">
+                        {p.sourceFile}
+                      </a>
+                    ) : (
+                      <span class="muted">—</span>
+                    )}
+                  </td>
+                  <td class="actions-cell">
+                    {editPageHref(slug, p.sourceFile) && (
+                      <a class="row-btn" href={editPageHref(slug, p.sourceFile)}>Edit</a>
+                    )}
+                    {m && (
+                      <button
+                        type="button"
+                        class="row-btn"
+                        data-toggle-status
+                        data-next={m.status === 'published' ? 'draft' : 'published'}
+                      >{m.status === 'published' ? 'Unpublish' : 'Publish'}</button>
+                    )}
+                    <button type="button" class="row-btn danger" data-delete>Delete</button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        <p class="muted empty-filter" id="no-match" hidden>No pages match the current search/filter.</p>
       </>
     )}
   </section>
+
+  {record.repo && (
+    <>
+      <dialog class="dialog" id="new-page-dialog">
+        <form class="dialog-form" method="dialog">
+          <h2>New page</h2>
+          <p class="muted">
+            Creates a real commit on <strong>{record.repo.fullName}</strong>
+            {' '}({record.repo.branch}) — the filename follows this repo's detected layout.
+          </p>
+          <label>
+            Title
+            <input id="new-page-title" type="text" maxlength="160" autocomplete="off" placeholder="Page title" />
+          </label>
+          <p class="path-preview" id="new-page-path" aria-live="polite"></p>
+          <label>
+            Status
+            <select id="new-page-status">
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+            </select>
+          </label>
+          <p class="form-msg err" id="new-page-msg" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="new-page-cancel">Cancel</button>
+            <button type="button" class="btn primary" id="new-page-go" disabled>Create page</button>
+          </div>
+        </form>
+      </dialog>
+
+      <dialog class="dialog" id="delete-page-dialog">
+        <form class="dialog-form" method="dialog">
+          <h2>Delete page?</h2>
+          <p class="muted">
+            This commits a file DELETION of <code id="delete-page-path"></code> on
+            <strong> {record.repo.fullName}</strong> ({record.repo.branch}). The file
+            stays recoverable in git history.
+          </p>
+          <p class="form-msg err" id="delete-page-msg" role="alert" hidden></p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="delete-page-cancel">Cancel</button>
+            <button type="button" class="btn danger-btn" id="delete-page-go">Delete — commit removal</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  )}
 </SiteDashboardLayout>
+
+<script is:inline define:vars={{ slug: slug ?? '', kind: 'page', openNew }}>
+  (function () {
+    // ---- shared helpers (same honest-message pattern as the Deploys screen) ----
+    function renderMsg(el, text, isErr) {
+      if (!el) return;
+      el.textContent = '';
+      el.classList.toggle('is-err', Boolean(isErr));
+      const parts = String(text).split('/settings');
+      parts.forEach(function (part, i) {
+        if (i > 0) {
+          const a = document.createElement('a');
+          a.href = '/settings';
+          a.textContent = 'Settings';
+          el.append(a);
+        }
+        el.append(part);
+      });
+      el.hidden = false;
+    }
+    const pageMsg = document.getElementById('pages-msg');
+
+    // ---- search + status filter ----
+    const search = document.getElementById('page-search');
+    const statusSel = document.getElementById('status-filter');
+    const rows = Array.from(document.querySelectorAll('#pages-table tbody tr'));
+    const noMatch = document.getElementById('no-match');
+    function applyFilter() {
+      const q = (search && search.value ? search.value : '').toLowerCase().trim();
+      const st = statusSel ? statusSel.value : '';
+      let shown = 0;
+      rows.forEach(function (tr) {
+        const hit =
+          (!q || (tr.dataset.title || '').includes(q)) &&
+          (!st || tr.dataset.status === st);
+        tr.hidden = !hit;
+        if (hit) shown++;
+      });
+      if (noMatch) noMatch.hidden = shown > 0 || rows.length === 0;
+    }
+    if (search) search.addEventListener('input', applyFilter);
+    if (statusSel) statusSel.addEventListener('change', applyFilter);
+
+    // ---- "+ New" dialog with live path preview ----
+    const openBtn = document.getElementById('new-page-open');
+    const dialog = document.getElementById('new-page-dialog');
+    if (openBtn && dialog) {
+      const titleIn = document.getElementById('new-page-title');
+      const pathEl = document.getElementById('new-page-path');
+      const goBtn = document.getElementById('new-page-go');
+      const msgEl = document.getElementById('new-page-msg');
+      let previewTimer = null;
+      let currentPath = '';
+
+      function openDialog() {
+        titleIn.value = '';
+        pathEl.textContent = '';
+        msgEl.hidden = true;
+        goBtn.disabled = true;
+        currentPath = '';
+        dialog.showModal();
+        titleIn.focus();
+      }
+      openBtn.addEventListener('click', openDialog);
+      if (openNew && !openBtn.disabled) openDialog();
+      document.getElementById('new-page-cancel').addEventListener('click', function () {
+        dialog.close();
+      });
+
+      titleIn.addEventListener('input', function () {
+        goBtn.disabled = true;
+        currentPath = '';
+        if (previewTimer) clearTimeout(previewTimer);
+        const title = titleIn.value.trim();
+        if (!title) { pathEl.textContent = ''; return; }
+        pathEl.textContent = 'Resolving path…';
+        previewTimer = setTimeout(async function () {
+          try {
+            const res = await fetch(
+              '/api/sites/' + encodeURIComponent(slug) + '/content-new?kind=' + kind +
+                '&title=' + encodeURIComponent(title),
+            );
+            const data = await res.json().catch(function () { return {}; });
+            if (res.ok && data.ok) {
+              currentPath = data.path;
+              pathEl.textContent = 'Will be created as ' + data.path + ' on ' + data.branch;
+              goBtn.disabled = false;
+              msgEl.hidden = true;
+            } else {
+              pathEl.textContent = '';
+              renderMsg(msgEl, data.error || ('Could not resolve a path (HTTP ' + res.status + ').'), true);
+            }
+          } catch (err) {
+            pathEl.textContent = '';
+            renderMsg(msgEl, 'Path preview failed: ' + err.message, true);
+          }
+        }, 350);
+      });
+
+      goBtn.addEventListener('click', async function () {
+        goBtn.disabled = true;
+        msgEl.hidden = true;
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content-new', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              kind: kind,
+              title: titleIn.value.trim(),
+              status: document.getElementById('new-page-status').value,
+            }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.href = window.location.pathname + '?created=' + encodeURIComponent(data.path);
+          } else {
+            renderMsg(msgEl, data.error || ('Create failed (HTTP ' + res.status + ').'), true);
+            goBtn.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(msgEl, 'Create failed: ' + err.message, true);
+          goBtn.disabled = false;
+        }
+      });
+    }
+
+    // Post-create confirmation flash.
+    const created = new URLSearchParams(window.location.search).get('created');
+    if (created && pageMsg) {
+      renderMsg(pageMsg, 'Created ' + created + ' ✓ (committed to the repo).', false);
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    // ---- publish/unpublish toggle (frontmatter commit) ----
+    document.querySelectorAll('[data-toggle-status]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        const tr = btn.closest('tr');
+        const path = tr && tr.dataset.path;
+        const next = btn.dataset.next;
+        if (!path || !next) return;
+        btn.disabled = true;
+        renderMsg(pageMsg, (next === 'published' ? 'Publishing ' : 'Unpublishing ') + path + '…', false);
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: path, status: next }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            renderMsg(pageMsg, data.error || ('Status change failed (HTTP ' + res.status + ').'), true);
+            btn.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(pageMsg, 'Status change failed: ' + err.message, true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    // ---- delete (confirm dialog → delete-file commit) ----
+    const delDialog = document.getElementById('delete-page-dialog');
+    if (delDialog) {
+      const delPath = document.getElementById('delete-page-path');
+      const delMsg = document.getElementById('delete-page-msg');
+      const delGo = document.getElementById('delete-page-go');
+      let pendingPath = '';
+      document.querySelectorAll('[data-delete]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const tr = btn.closest('tr');
+          pendingPath = (tr && tr.dataset.path) || '';
+          if (!pendingPath) return;
+          delPath.textContent = pendingPath;
+          delMsg.hidden = true;
+          delGo.disabled = false;
+          delDialog.showModal();
+        });
+      });
+      document.getElementById('delete-page-cancel').addEventListener('click', function () {
+        delDialog.close();
+      });
+      delGo.addEventListener('click', async function () {
+        delGo.disabled = true;
+        try {
+          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content', {
+            method: 'DELETE',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: pendingPath }),
+          });
+          const data = await res.json().catch(function () { return {}; });
+          if (res.ok && data.ok) {
+            window.location.reload();
+          } else {
+            renderMsg(delMsg, data.error || ('Delete failed (HTTP ' + res.status + ').'), true);
+            delGo.disabled = false;
+          }
+        } catch (err) {
+          renderMsg(delMsg, 'Delete failed: ' + err.message, true);
+          delGo.disabled = false;
+        }
+      });
+    }
+  })();
+</script>
 
 <style>
   .panel {
@@ -124,7 +447,6 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     border-radius: var(--ax-r-box);
     padding: 20px 22px;
   }
-  .panel h2 { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
   .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
   .muted strong { color: var(--ax-text); }
   .error {
@@ -137,7 +459,27 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     line-height: 1.55;
   }
   .error strong { font-weight: 700; }
-  .src-note { margin-bottom: 12px; }
+
+  .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .toolbar .grow { flex: 1; }
+  .search, .sel {
+    height: 34px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    font: inherit; font-size: 13px;
+    padding: 0 10px;
+  }
+  .search { width: 220px; }
+  .count { color: var(--ax-text-3); font-size: 12.5px; }
+  .src-note { margin-bottom: 10px; }
+  .empty-filter { margin-top: 12px; }
+
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 0 0 10px; }
+  .action-msg.is-err { color: var(--ax-error); }
+  :global(.action-msg a), :global(.form-msg a) { color: var(--ax-info); }
+
   .rows { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .rows th {
     text-align: left;
@@ -161,20 +503,21 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     font-size: 12.5px;
     color: var(--ax-text-2);
   }
-  .status {
+  .pill {
     display: inline-block;
     font-size: 11.5px;
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    border: 1px solid var(--ax-border);
-    color: var(--ax-text-2);
+    white-space: nowrap;
   }
-  .status-published {
-    color: #1a7f37;
-    border-color: rgba(26, 127, 55, 0.35);
-    background: rgba(26, 127, 55, 0.08);
-  }
+  .pill-published { background: var(--ax-success-muted, #e4f1de); color: var(--ax-success, #198100); }
+  .pill-draft { background: #f1f5f9; color: #475569; }
+  .seo { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+  .seo .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .seo-good .dot { background: var(--ax-success, #198100); }
+  .seo-warn .dot { background: #e6b400; }
+  .seo-warn { color: var(--ax-on-warning, #6b5000); }
   a.file {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: 12.5px;
@@ -183,17 +526,62 @@ const fileLink = (p: SitemapPage) => (repo ? repoFileUrl(repo, p.sourceFile) : n
     word-break: break-all;
   }
   a.file:hover { text-decoration: underline; }
-  a.edit {
+  .actions-cell { white-space: nowrap; }
+  .row-btn {
+    display: inline-block;
     font-size: 12.5px;
     font-weight: 600;
     color: var(--ax-accent, #4f6df5);
     text-decoration: none;
+    background: var(--ax-surface);
     border: 1px solid var(--ax-border);
     border-radius: var(--ax-r-el, 6px);
     padding: 3px 10px;
-    white-space: nowrap;
+    margin-right: 6px;
+    cursor: pointer;
+    font-family: inherit;
   }
-  a.edit:hover { background: var(--ax-hover, #f5f5f5); }
+  .row-btn:hover:not(:disabled) { background: var(--ax-hover, #f5f5f5); }
+  .row-btn:disabled { opacity: .55; cursor: default; }
+  .row-btn.danger { color: var(--ax-error, #c9303a); }
+  .danger-btn {
+    color: var(--ax-error);
+    border-color: color-mix(in srgb, var(--ax-error) 55%, var(--ax-border));
+  }
+
+  .dialog {
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
+    padding: 0; background: var(--ax-surface); color: var(--ax-text);
+    width: min(92vw, 460px);
+  }
+  .dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  .dialog-form { display: flex; flex-direction: column; gap: 12px; padding: 22px; }
+  .dialog-form h2 { font-size: 16px; font-weight: 700; margin: 0; }
+  .dialog-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ax-text-2); }
+  .dialog-form input, .dialog-form select {
+    height: 38px; padding: 0 12px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el);
+    background: var(--ax-bg); color: var(--ax-text); font: inherit; font-size: 14px;
+  }
+  .dialog-form code { font-family: ui-monospace, monospace; font-size: 12.5px; }
+  .path-preview {
+    font-family: ui-monospace, monospace;
+    font-size: 12.5px;
+    color: var(--ax-text-2);
+    min-height: 1.2em;
+    margin: 0;
+  }
+  .form-msg { font-size: 13px; color: var(--ax-text-2); margin: 0; }
+  .form-msg.err, .form-msg.is-err { color: var(--ax-error); }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+  .btn {
+    height: 36px; padding: 0 14px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  }
+  .btn.primary { background: var(--ax-accent); border-color: var(--ax-accent); color: #fff; }
+  .btn:disabled { opacity: .55; cursor: default; }
+
   .sr-only {
     position: absolute;
     width: 1px; height: 1px;

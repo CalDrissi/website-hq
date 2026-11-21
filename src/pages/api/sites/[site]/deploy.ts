@@ -41,11 +41,23 @@ export const GET: APIRoute = async ({ params }) => {
   return json({ ok: true, ...capability });
 };
 
-export const POST: APIRoute = async ({ params }) => {
+export const POST: APIRoute = async ({ params, request }) => {
   const env = await getEnv();
   const site = await getSiteBySlug(env.DATA, params.site ?? '');
   if (!site) return json({ error: 'Site not found.' }, 404);
   if (!site.cloudflare) return json({ error: 'No Cloudflare project connected.' }, 422);
+
+  // Optional body: { retryDeploymentId } → Pages per-deployment RETRY (the
+  // real /deployments/:id/retry API) instead of a fresh deployment.
+  let retryDeploymentId: string | null = null;
+  try {
+    const body = (await request.json()) as { retryDeploymentId?: unknown };
+    if (typeof body.retryDeploymentId === 'string' && body.retryDeploymentId.trim()) {
+      retryDeploymentId = body.retryDeploymentId.trim();
+    }
+  } catch {
+    /* empty body = plain trigger */
+  }
 
   if (site.cloudflare.kind === 'pages') {
     const cf = await resolveCloudflareAuth(env);
@@ -62,10 +74,12 @@ export const POST: APIRoute = async ({ params }) => {
     );
     try {
       const pages = new CloudflarePagesClient(client, boundFetch);
-      const deployment = await pages.createDeployment(site.cloudflare.name);
+      const deployment = retryDeploymentId
+        ? await pages.retryDeployment(site.cloudflare.name, retryDeploymentId)
+        : await pages.createDeployment(site.cloudflare.name);
       return json({
         ok: true,
-        method: 'pages-api',
+        method: retryDeploymentId ? 'pages-retry' : 'pages-api',
         deployment: {
           id: deployment.short_id || deployment.id,
           state: deriveDeployState(deployment),
@@ -78,6 +92,8 @@ export const POST: APIRoute = async ({ params }) => {
   }
 
   // kind === 'worker' → GitLab CI pipeline (the only honest trigger).
+  // A per-deployment "retry" doesn't exist for CI-deployed workers — a retry
+  // IS a fresh pipeline on the branch, which is what runs below.
   if (!site.repo || site.repo.provider !== 'gitlab') {
     const capability = await getTriggerCapability(env, site);
     return json({ error: capability.reason ?? 'Deploy cannot be triggered for this site.' }, 422);

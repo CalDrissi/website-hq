@@ -65,6 +65,12 @@ export interface StoredSite {
   repo?: StoredRepo;
   /** Validated Cloudflare project connection (required for a managed site). */
   cloudflare?: StoredCloudflare;
+  /**
+   * Optional Stacki (page editor) URL for this site. When set, the dashboard
+   * shows "Edit in Stacki ↗" as an external link; when absent the button is
+   * honestly hidden — there is no faked integration.
+   */
+  stackiUrl?: string;
 }
 
 const SITES_KEY = 'sites';
@@ -109,6 +115,7 @@ function normalize(s: Partial<StoredSite>): StoredSite {
     createdAt: String(s.createdAt ?? new Date().toISOString()),
     repo: s.repo,
     cloudflare: s.cloudflare,
+    ...(s.stackiUrl ? { stackiUrl: String(s.stackiUrl) } : {}),
   };
 }
 
@@ -308,6 +315,8 @@ export interface SiteEditInput {
   name?: string;
   /** New production URL ("" clears it — honest empty state). */
   url?: string;
+  /** Stacki editor URL for this site ("" clears it — hides the button). */
+  stackiUrl?: string;
 }
 
 /**
@@ -343,6 +352,20 @@ export async function updateSiteBySlug(
       sites[idx].url = normalized;
     } else {
       sites[idx].url = '';
+    }
+  }
+  if (patch.stackiUrl !== undefined) {
+    const raw = patch.stackiUrl.trim();
+    if (raw) {
+      const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      try {
+        new URL(normalized);
+      } catch {
+        throw new StoreError('Stacki URL is not a valid URL.');
+      }
+      sites[idx].stackiUrl = normalized;
+    } else {
+      delete sites[idx].stackiUrl;
     }
   }
 

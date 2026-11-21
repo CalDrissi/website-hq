@@ -68,14 +68,33 @@ if (record?.cloudflare?.name && token) {
 // --- Real deploy history ---
 interface DeployRow {
   id: string;
+  /** Full deployment id (Pages) — powers retry + the CF dashboard deep link. */
+  fullId: string | null;
   when: string;
   state: string;
   detail: string;
+  failed: boolean;
+  /** Cloudflare dashboard deep link for this deployment/project. */
+  dashUrl: string | null;
+  /** Pages only: a per-deployment retry is a real API call. */
+  retryable: boolean;
 }
 
 let history: DeployRow[] = [];
 let historyError: string | null = null;
 let workerHistoryUntracked = false;
+
+// CF dashboard deep links (the account id is known from the resolved auth).
+const pagesDashUrl = (project: string, deploymentId: string) =>
+  `https://dash.cloudflare.com/${accountId}/pages/view/${encodeURIComponent(project)}/${encodeURIComponent(deploymentId)}`;
+const workerDashUrl = (script: string) =>
+  `https://dash.cloudflare.com/${accountId}/workers/services/view/${encodeURIComponent(script)}/production/deployments`;
+
+// Inline build-log tail (Pages only): fetched for the LATEST FAILED deployment
+// when the token can read the logs API; otherwise the row keeps the dashboard
+// deep link with an honest note.
+let logTail: { deployId: string; lines: string[] } | null = null;
+let logTailNote: string | null = null;
 
 function fmtDate(iso: string | undefined): string {
   if (!iso) return '—';
@@ -98,18 +117,49 @@ if (record?.cloudflare && token) {
       const deployments: CfDeployment[] = await pages.listDeployments(record.cloudflare.name, {
         perPage: 10,
       });
-      history = deployments.map((d) => ({
-        id: d.short_id || d.id,
-        when: fmtDate(d.created_on),
-        state: deriveDeployState(d),
-        detail: [
-          d.environment,
-          d.deployment_trigger?.metadata?.branch,
-          d.deployment_trigger?.metadata?.commit_hash?.slice(0, 8),
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      }));
+      history = deployments.map((d) => {
+        const state = deriveDeployState(d);
+        return {
+          id: d.short_id || d.id,
+          fullId: d.id ?? null,
+          when: fmtDate(d.created_on),
+          state,
+          detail: [
+            d.environment,
+            d.deployment_trigger?.metadata?.branch,
+            d.deployment_trigger?.metadata?.commit_hash?.slice(0, 8),
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          failed: state === 'failed' || state === 'canceled',
+          dashUrl: d.id ? pagesDashUrl(record.cloudflare!.name, d.id) : null,
+          retryable: Boolean(d.id) && (state === 'failed' || state === 'canceled'),
+        };
+      });
+
+      // Try the Pages build-log API for the newest failed deployment (honest
+      // fallback: the dashboard deep link + note when the token can't read it).
+      const newestFailed = history.find((h) => h.failed && h.fullId);
+      if (newestFailed?.fullId) {
+        try {
+          const logs = await client.request<{
+            data?: Array<{ ts?: string; line?: string }>;
+          }>(
+            `/accounts/${accountId}/pages/projects/${encodeURIComponent(record.cloudflare.name)}` +
+              `/deployments/${encodeURIComponent(newestFailed.fullId)}/history/logs`,
+          );
+          const lines = (logs?.data ?? [])
+            .map((l) => [l.ts ? l.ts.slice(11, 19) : '', l.line ?? ''].filter(Boolean).join('  '))
+            .filter(Boolean);
+          if (lines.length > 0) {
+            logTail = { deployId: newestFailed.id, lines: lines.slice(-25) };
+          } else {
+            logTailNote = 'The Pages logs API returned no lines for the failed deployment.';
+          }
+        } catch (err) {
+          logTailNote = `Build log not readable with the current token (${(err as Error).message}) — use the Cloudflare dashboard link on the row.`;
+        }
+      }
     } catch (err) {
       historyError = `Could not list Pages deployments: ${(err as Error).message}`;
     }
@@ -129,11 +179,19 @@ if (record?.cloudflare && token) {
       const deployments = result?.deployments ?? [];
       history = deployments.slice(0, 10).map((d) => ({
         id: (d.versions?.[0]?.version_id ?? d.id ?? '').slice(0, 8) || '—',
+        fullId: null,
         when: fmtDate(d.created_on),
         state: 'deployed',
         detail: [d.source, d.author_email].filter(Boolean).join(' · '),
+        failed: false,
+        dashUrl: workerDashUrl(record.cloudflare!.name),
+        retryable: false,
       }));
       if (history.length === 0) workerHistoryUntracked = true;
+      if (history.length > 0) {
+        logTailNote =
+          'Worker deploys have no build-log API — "View in CF dash" opens the deployments view; CI-deployed workers log in their GitLab pipeline.';
+      }
     } catch {
       // The token may lack the Workers deployments read permission — be honest.
       workerHistoryUntracked = true;
@@ -167,15 +225,33 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
       </p>
     ) : (
       <div>
+        {history[0]?.failed && (
+          <div class="fail-banner">
+            <div class="ic">!</div>
+            <div>
+              <strong>Latest deploy failed</strong> · <code>{history[0].id}</code> ({history[0].when})
+              <div class="s">The live site still serves the previous deployment.</div>
+            </div>
+            <div class="grow"></div>
+            {history[0].dashUrl && (
+              <a class="btn" href={history[0].dashUrl} target="_blank" rel="noreferrer">View log ↗</a>
+            )}
+            {capability.canTrigger && history[0].retryable && history[0].fullId && (
+              <button type="button" class="btn primary" id="retry-latest" data-deploy-id={history[0].fullId}>
+                Retry deploy
+              </button>
+            )}
+          </div>
+        )}
         <div class="actions">
           <button
             type="button"
             class="btn primary"
             id="trigger-deploy"
             disabled={!capability.canTrigger}
-            title={capability.canTrigger ? 'Trigger a new deploy' : capability.reason}
+            title={capability.canTrigger ? 'Trigger a new deploy of the latest source' : capability.reason}
             data-slug={slug}
-          >Trigger deploy</button>
+          >Redeploy</button>
           <button type="button" class="btn" id="refresh-status" data-slug={slug}>Refresh status</button>
           {!capability.canTrigger && capability.reason && (
             <span class="reason" id="trigger-reason">{capability.reason}</span>
@@ -208,21 +284,46 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
 
         <h3>History</h3>
         {history.length > 0 ? (
-          <table class="hist">
-            <thead>
-              <tr><th>Deploy</th><th>When</th><th>State</th><th>Details</th></tr>
-            </thead>
-            <tbody>
-              {history.map((h) => (
-                <tr>
-                  <td><code>{h.id}</code></td>
-                  <td>{h.when}</td>
-                  <td>{h.state}</td>
-                  <td>{h.detail || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <>
+            <table class="hist">
+              <thead>
+                <tr><th>Deploy</th><th>When</th><th>State</th><th>Details</th><th><span class="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody>
+                {history.map((h) => (
+                  <tr>
+                    <td><code>{h.id}</code></td>
+                    <td>{h.when}</td>
+                    <td class={h.failed ? 'state-failed' : ''}>{h.state}</td>
+                    <td>{h.detail || '—'}</td>
+                    <td class="row-actions">
+                      {h.dashUrl && (
+                        <a
+                          class="row-link"
+                          href={h.dashUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title={record.cloudflare!.kind === 'pages'
+                            ? 'Open this deployment (incl. build log) in the Cloudflare dashboard'
+                            : 'Open the worker deployments view in the Cloudflare dashboard'}
+                        >{record.cloudflare!.kind === 'pages' ? 'View log ↗' : 'View in CF dash ↗'}</a>
+                      )}
+                      {capability.canTrigger && h.retryable && h.fullId && (
+                        <button type="button" class="row-link retry-btn" data-retry-id={h.fullId}>Retry</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {logTail && (
+              <div class="log-tail">
+                <h3>Build log tail — failed deploy <code>{logTail.deployId}</code> (Pages logs API)</h3>
+                <pre>{logTail.lines.join('\n')}</pre>
+              </div>
+            )}
+            {logTailNote && <p class="muted log-note">{logTailNote}</p>}
+          </>
         ) : historyError ? (
           <p class="err">{historyError}</p>
         ) : workerHistoryUntracked ? (
@@ -439,40 +540,58 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
       msg.hidden = false;
     }
 
+    // Shared POST for Redeploy (no body) and per-deployment Retry
+    // ({ retryDeploymentId } → the real Pages retry API).
+    async function postDeploy(btn, retryDeploymentId) {
+      btn.disabled = true;
+      show(retryDeploymentId ? 'Retrying deploy…' : 'Triggering deploy…', false);
+      try {
+        const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/deploy', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(retryDeploymentId ? { retryDeploymentId: retryDeploymentId } : {}),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (res.ok && data.ok) {
+          if (data.method === 'gitlab-pipeline' && data.pipeline) {
+            showWithLink(
+              'Pipeline #' + data.pipeline.id + ' created (' + data.pipeline.status + ').',
+              data.pipeline.url,
+              'open pipeline'
+            );
+          } else if (data.deployment) {
+            showWithLink(
+              (data.method === 'pages-retry' ? 'Retry started: deployment ' : 'Pages deployment ') +
+                data.deployment.id + ' (' + data.deployment.state + ').',
+              data.deployment.url,
+              'open deployment'
+            );
+          } else {
+            show('Deploy triggered.', false);
+          }
+        } else {
+          show(data.error || 'Failed to trigger deploy.', true);
+        }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
     const trigger = document.getElementById('trigger-deploy');
     if (trigger && !trigger.disabled) {
-      trigger.addEventListener('click', async function () {
-        trigger.disabled = true;
-        show('Triggering deploy…', false);
-        try {
-          const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/deploy', {
-            method: 'POST',
-          });
-          const data = await res.json().catch(function () { return {}; });
-          if (res.ok && data.ok) {
-            if (data.method === 'gitlab-pipeline' && data.pipeline) {
-              showWithLink(
-                'Pipeline #' + data.pipeline.id + ' created (' + data.pipeline.status + ').',
-                data.pipeline.url,
-                'open pipeline'
-              );
-            } else if (data.deployment) {
-              showWithLink(
-                'Pages deployment ' + data.deployment.id + ' created (' + data.deployment.state + ').',
-                data.deployment.url,
-                'open deployment'
-              );
-            } else {
-              show('Deploy triggered.', false);
-            }
-          } else {
-            show(data.error || 'Failed to trigger deploy.', true);
-          }
-        } finally {
-          trigger.disabled = false;
-        }
+      trigger.addEventListener('click', function () { postDeploy(trigger, null); });
+    }
+    const retryLatest = document.getElementById('retry-latest');
+    if (retryLatest) {
+      retryLatest.addEventListener('click', function () {
+        postDeploy(retryLatest, retryLatest.dataset.deployId || null);
       });
     }
+    document.querySelectorAll('[data-retry-id]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        postDeploy(btn, btn.dataset.retryId || null);
+      });
+    });
 
     const refresh = document.getElementById('refresh-status');
     if (refresh) {
@@ -538,6 +657,50 @@ const ciCommitSupported = record?.repo?.provider === 'gitlab';
   .hist td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--ax-border); color: var(--ax-text); }
   .hist tr:last-child td { border-bottom: none; }
   .hist code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .state-failed { color: var(--ax-error); font-weight: 600; }
+  .row-actions { white-space: nowrap; }
+  .row-link {
+    display: inline-block;
+    font-size: 12.5px; font-weight: 600;
+    color: var(--ax-info);
+    background: transparent;
+    border: 0; padding: 0; margin-right: 10px;
+    cursor: pointer; font-family: inherit;
+    text-decoration: none;
+  }
+  .row-link:hover { text-decoration: underline; }
+  .retry-btn { color: var(--ax-error); }
+  .fail-banner {
+    display: flex; align-items: center; gap: 12px;
+    background: color-mix(in srgb, var(--ax-error) 7%, var(--ax-surface));
+    border: 1px solid color-mix(in srgb, var(--ax-error) 35%, var(--ax-border));
+    border-radius: var(--ax-r-el);
+    padding: 12px 16px; margin-bottom: 14px;
+    font-size: 13.5px;
+  }
+  .fail-banner .ic {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: var(--ax-error); color: #fff;
+    display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none;
+  }
+  .fail-banner .s { color: var(--ax-text-2); font-size: 12.5px; margin-top: 2px; }
+  .fail-banner .grow { flex: 1; }
+  .fail-banner code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .log-tail { margin-top: 14px; }
+  .log-tail pre {
+    background: #141414; color: #ddd;
+    border-radius: var(--ax-r-el);
+    padding: 12px 14px;
+    font-family: ui-monospace, monospace;
+    font-size: 11.5px; line-height: 1.55;
+    overflow: auto; max-height: 300px;
+    white-space: pre-wrap;
+  }
+  .log-note { margin-top: 10px; font-size: 12.5px; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
   .dialog {
     border: 1px solid var(--ax-border); border-radius: var(--ax-r-box);
     padding: 0; background: var(--ax-surface); color: var(--ax-text);

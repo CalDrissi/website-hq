@@ -13,6 +13,7 @@ import {
   StoreError,
 } from '../../../../lib/store';
 import { sitemapCacheKey } from '../../../../lib/sitemap-data';
+import { contentMetaCacheKey } from '../../../../lib/content-meta';
 
 export const prerender = false;
 
@@ -34,14 +35,14 @@ export const PATCH: APIRoute = async ({ params, request }) => {
   const env = await getEnv();
   const slug = params.site ?? '';
 
-  let body: { name?: unknown; url?: unknown };
+  let body: { name?: unknown; url?: unknown; stackiUrl?: unknown };
   try {
-    body = (await request.json()) as { name?: unknown; url?: unknown };
+    body = (await request.json()) as { name?: unknown; url?: unknown; stackiUrl?: unknown };
   } catch {
     return json({ error: 'Invalid JSON body.' }, 400);
   }
 
-  const patch: { name?: string; url?: string } = {};
+  const patch: { name?: string; url?: string; stackiUrl?: string } = {};
   if (body.name !== undefined) {
     if (typeof body.name !== 'string') return json({ error: 'name must be a string.' }, 400);
     patch.name = body.name;
@@ -50,8 +51,12 @@ export const PATCH: APIRoute = async ({ params, request }) => {
     if (typeof body.url !== 'string') return json({ error: 'url must be a string.' }, 400);
     patch.url = body.url;
   }
-  if (patch.name === undefined && patch.url === undefined) {
-    return json({ error: 'Nothing to update — provide name and/or url.' }, 400);
+  if (body.stackiUrl !== undefined) {
+    if (typeof body.stackiUrl !== 'string') return json({ error: 'stackiUrl must be a string.' }, 400);
+    patch.stackiUrl = body.stackiUrl;
+  }
+  if (patch.name === undefined && patch.url === undefined && patch.stackiUrl === undefined) {
+    return json({ error: 'Nothing to update — provide name, url and/or stackiUrl.' }, 400);
   }
 
   try {
@@ -78,9 +83,10 @@ export const DELETE: APIRoute = async ({ params }) => {
     return json({ error: 'Failed to delete site.' }, 500);
   }
 
-  // Drop the cached sitemap for the removed site (best-effort).
+  // Drop the cached sitemap + content meta for the removed site (best-effort).
   try {
     await env.DATA?.delete(sitemapCacheKey(slug));
+    await env.DATA?.delete(contentMetaCacheKey(slug));
   } catch {
     /* cache cleanup is best-effort */
   }

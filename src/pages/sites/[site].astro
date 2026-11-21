@@ -2,12 +2,22 @@
 /**
  * Per-site dashboard — route /sites/[site].
  *
- * Shell (SiteDashboardLayout: sidebar + header) wrapping real connection cards
- * (Git repo · Cloudflare project · live site) loaded from the FULL stored
- * record (KV via getSiteBySlug) plus the interactive sitemap diagram island.
+ * Mirrors site-dashboard.mockup.html on REAL data only:
+ *  - header actions: "+ New post" / "+ New page" (open the create dialogs on
+ *    the Posts/Pages screens) and "Edit in Stacki ↗" — ONLY when a Stacki URL
+ *    is configured on the site record (set it in site settings); otherwise the
+ *    button is honestly absent. No faked integration.
+ *  - stats row: real page/post counts (repo tree), real deploy snapshot, real
+ *    Worker analytics (CF GraphQL) — each with its honest empty/error state.
+ *  - Site health: REAL checks run at render (live URL HEAD + latency, deploy
+ *    snapshot freshness, repo reachability, last-commit age) — every row says
+ *    what was checked; no fake green (src/lib/site-health.ts).
+ *  - Quick draft: commits a draft post through the content-commit API — with
+ *    today's read-only GitLab token this 403s honestly, linking /settings.
+ *  - Content panel: the repo's real pages/posts with frontmatter statuses.
+ *  - Connections + sitemap diagram island (unchanged features).
  *
- * HARD RULE: no mock/fake data. When no record exists for the slug this returns
- * a REAL 404 (branded 404.astro) — never a soft-200 shell or invented stats.
+ * HARD RULE: no mock/fake data. Unknown slug → REAL 404.
  */
 import SiteDashboardLayout from '../../layouts/SiteDashboardLayout.astro';
 import SitemapDiagramSlot from '../../components/site-dashboard/SitemapDiagramSlot.astro';
@@ -15,6 +25,10 @@ import type { SiteSummary } from '../../components/site-dashboard/SiteSidebar.as
 import { getSiteBySlug } from '../../lib/store';
 import { getEnv } from '../../lib/env';
 import { getWorkerAnalytics, type WorkerAnalyticsResult } from '../../lib/analytics';
+import { getSitemapForSite, isPostPage } from '../../lib/sitemap-data';
+import { getContentMeta, type ContentFileMeta } from '../../lib/content-meta';
+import { getSiteHealth, relTime, type HealthCheck } from '../../lib/site-health';
+import type { SitemapPage } from '../../sitemap/types';
 
 export const prerender = false;
 
@@ -31,13 +45,46 @@ if (!record) {
 }
 
 // Honest visit metrics: real CF GraphQL Workers analytics for worker sites.
-// Pages projects aren't wired for analytics yet — the card says so.
 let analytics: WorkerAnalyticsResult | null = null;
 if (record?.cloudflare?.kind === 'worker') {
   analytics = await getWorkerAnalytics(env, record.cloudflare.name, 7);
 }
 
-// SiteSummary for the sidebar.
+// Real content counts + recent list (KV-cached sitemap + frontmatter meta).
+const sm = record.repo ? await getSitemapForSite(env, slug ?? '') : null;
+let pageNodes: SitemapPage[] = [];
+let postNodes: SitemapPage[] = [];
+let metaFiles: Record<string, ContentFileMeta> = {};
+if (sm?.ok) {
+  pageNodes = sm.sitemap.pages.filter(
+    (p) => p.sourceFile && (p.kind === 'page' || (p.kind === 'entry' && !isPostPage(p))),
+  );
+  postNodes = sm.sitemap.pages.filter(isPostPage);
+  const metaRes = await getContentMeta(
+    env,
+    record,
+    [...pageNodes, ...postNodes].map((p) => p.sourceFile!),
+  );
+  if (metaRes.ok) metaFiles = metaRes.meta.files;
+}
+const metaOf = (p: SitemapPage) => (p.sourceFile && metaFiles[p.sourceFile]) || null;
+const pageDrafts = pageNodes.filter((p) => metaOf(p)?.status === 'draft').length;
+const postDrafts = postNodes.filter((p) => metaOf(p)?.status === 'draft').length;
+
+// Content panel: drafts first, then the rest — capped at 6 real rows.
+const contentRows = [
+  ...pageNodes.filter((p) => metaOf(p)?.status === 'draft').map((p) => ({ p, kind: 'Page' })),
+  ...postNodes.filter((p) => metaOf(p)?.status === 'draft').map((p) => ({ p, kind: 'Post' })),
+  ...postNodes.filter((p) => metaOf(p)?.status !== 'draft').map((p) => ({ p, kind: 'Post' })),
+  ...pageNodes.filter((p) => metaOf(p)?.status !== 'draft').map((p) => ({ p, kind: 'Page' })),
+].slice(0, 6);
+
+// REAL health checks (parallel, time-bounded).
+const health: HealthCheck[] = await getSiteHealth(env, record);
+
+const deploySnap = record.cloudflare;
+const deployRel = relTime(deploySnap?.lastDeployAt) ?? relTime(deploySnap?.fetchedAt);
+
 const site: SiteSummary = {
   name: record.name || slug || 'Site',
   url: record.url || '',
@@ -45,127 +92,374 @@ const site: SiteSummary = {
   allSitesHref: '/',
 };
 
-// Minimal repo ref serialized into the sitemap island — powers the info
-// panel's "Open in GitLab ↗" link and "Edit page" action.
 const repoRef = record.repo
   ? { provider: record.repo.provider, url: record.repo.url, branch: record.repo.branch }
   : null;
+
+// Quick-draft capability is real: it needs a connected repo.
+const canDraft = Boolean(record.repo);
 ---
 
 <SiteDashboardLayout site={site} title="Dashboard" activePage="dashboard">
-  {record && (
-    <div class="conn-cards">
-      <section class="conn-card" aria-label="Git repository connection">
-        <h2>Git repository</h2>
-        {record.repo ? (
-          <dl>
-            <div><dt>Provider</dt><dd>{record.repo.provider}</dd></div>
-            <div>
-              <dt>Repository</dt>
-              <dd><a href={record.repo.url} target="_blank" rel="noreferrer">{record.repo.fullName} ↗</a></dd>
-            </div>
-            <div><dt>Branch</dt><dd>{record.repo.branch}</dd></div>
-            {record.repo.lastCommit && (
-              <div><dt>Last commit</dt><dd><code>{record.repo.lastCommit}</code></dd></div>
-            )}
-          </dl>
-        ) : (
-          <p class="muted">No Git repo connected.</p>
-        )}
-      </section>
+  <Fragment slot="header-actions">
+    <a class="btn" href={`/sites/${slug}/posts?new=1`}>+ New post</a>
+    <a class="btn" href={`/sites/${slug}/pages?new=1`}>+ New page</a>
+    {record.stackiUrl ? (
+      <a class="btn primary" href={record.stackiUrl} target="_blank" rel="noreferrer">Edit in Stacki ↗</a>
+    ) : (
+      <span class="stacki-hint" title="No Stacki URL configured for this site — add one in site settings to get the Edit in Stacki button.">
+        <a href={`/sites/${slug}/settings`}>Stacki not configured</a>
+      </span>
+    )}
+  </Fragment>
 
-      <section class="conn-card" aria-label="Cloudflare connection">
-        <h2>Cloudflare</h2>
-        {record.cloudflare ? (
-          <dl>
-            <div><dt>Kind</dt><dd>{record.cloudflare.kind}</dd></div>
-            <div><dt>Project</dt><dd>{record.cloudflare.name}</dd></div>
-            <div><dt>Status</dt><dd>{record.cloudflare.status}</dd></div>
-          </dl>
-        ) : (
-          <p class="muted">No Cloudflare project connected.</p>
-        )}
-      </section>
+  <div class="stats">
+    <div class="stat">
+      <div class="l">Pages</div>
+      {sm?.ok ? (
+        <>
+          <div class="v">{pageNodes.length}</div>
+          <div class="d">{pageDrafts > 0 ? `${pageDrafts} draft${pageDrafts === 1 ? '' : 's'}` : 'all published'}</div>
+        </>
+      ) : (
+        <div class="d err-inline">{record.repo ? (sm && !sm.ok ? sm.error : '—') : 'no repo connected'}</div>
+      )}
+    </div>
+    <div class="stat">
+      <div class="l">Posts</div>
+      {sm?.ok ? (
+        <>
+          <div class="v">{postNodes.length}</div>
+          <div class="d">{postNodes.length === 0 ? 'no blog posts in the repo' : postDrafts > 0 ? `${postDrafts} draft${postDrafts === 1 ? '' : 's'}` : 'all published'}</div>
+        </>
+      ) : (
+        <div class="d err-inline">{record.repo ? '—' : 'no repo connected'}</div>
+      )}
+    </div>
+    <div class="stat">
+      <div class="l">Deploy</div>
+      {deploySnap ? (
+        <>
+          <div class={`v ${deploySnap.status === 'failed' ? 'v-err' : ''}`}>{deploySnap.status}</div>
+          <div class="d">{deployRel ? `as of ${deployRel}` : 'never checked'} · <a href={`/sites/${slug}/deploys`}>deploys →</a></div>
+        </>
+      ) : (
+        <div class="d">no Cloudflare project connected</div>
+      )}
+    </div>
+    <div class="stat">
+      <div class="l">Requests (7 days)</div>
+      {!record.cloudflare ? (
+        <div class="d">no Cloudflare project connected</div>
+      ) : record.cloudflare.kind !== 'worker' ? (
+        <div class="d">Pages analytics isn't wired yet — only Worker request analytics is implemented.</div>
+      ) : analytics && analytics.ok ? (
+        <>
+          <div class="v">{analytics.totalRequests.toLocaleString('en-US')}</div>
+          <div class="d">{analytics.totalErrors.toLocaleString('en-US')} errors · CF Workers analytics</div>
+        </>
+      ) : (
+        <div class="d err-inline">{analytics?.error ?? 'Analytics unavailable.'}</div>
+      )}
+    </div>
+  </div>
 
-      <section class="conn-card" aria-label="Live site">
-        <h2>Live site</h2>
-        {record.url ? (
-          <dl>
-            <div>
-              <dt>URL</dt>
-              <dd><a href={record.url} target="_blank" rel="noreferrer">{record.url.replace(/^https?:\/\//, '')} ↗</a></dd>
-            </div>
-          </dl>
+  <div class="cols">
+    <div class="col-left">
+      <section class="panel" aria-label="Content">
+        <h2>Content <a class="h-link" href={`/sites/${slug}/pages`}>All content →</a></h2>
+        {!record.repo ? (
+          <p class="muted">No Git repo connected — connect one to manage content.</p>
+        ) : !sm?.ok ? (
+          <p class="err-inline">{sm && !sm.ok ? sm.error : 'Could not read the repo.'}</p>
+        ) : contentRows.length === 0 ? (
+          <p class="muted">The repo has no content pages yet.</p>
         ) : (
-          <p class="muted">No production URL set for this site.</p>
-        )}
-      </section>
-
-      <section class="conn-card" aria-label="Visit metrics">
-        <h2>Visits (7 days)</h2>
-        {!record.cloudflare ? (
-          <p class="muted">No Cloudflare project connected — no analytics source.</p>
-        ) : record.cloudflare.kind !== 'worker' ? (
-          <p class="muted">
-            Analytics for Pages projects isn't wired yet — only Worker request
-            analytics (Cloudflare GraphQL) is implemented.
-          </p>
-        ) : analytics && analytics.ok ? (
           <div>
-            <dl>
-              <div><dt>Requests</dt><dd>{analytics.totalRequests.toLocaleString('en-US')}</dd></div>
-              <div><dt>Errors</dt><dd>{analytics.totalErrors.toLocaleString('en-US')}</dd></div>
-            </dl>
-            {analytics.perDay.length > 0 ? (
-              <ul class="perday">
-                {analytics.perDay.map((d) => (
-                  <li><span class="pd-date">{d.date}</span><span class="pd-n">{d.requests.toLocaleString('en-US')}</span></li>
-                ))}
-              </ul>
-            ) : (
-              <p class="muted">No requests recorded in the last 7 days.</p>
-            )}
-            <p class="fineprint">Source: Cloudflare Workers analytics (requests, not unique visitors).</p>
+            {contentRows.map(({ p, kind }) => {
+              const m = metaOf(p);
+              return (
+                <div class="row">
+                  <div class="grow">
+                    <div class="t">{m?.title || p.title}</div>
+                    <div class="m">{kind} · <code>{p.sourceFile}</code></div>
+                  </div>
+                  {m ? (
+                    <span class={`pill pill-${m.status}`}>{m.status === 'published' ? 'Published' : 'Draft'}</span>
+                  ) : (
+                    <span class="muted">—</span>
+                  )}
+                </div>
+              );
+            })}
           </div>
+        )}
+      </section>
+
+      <section class="panel qd" aria-label="Quick draft">
+        <h2>Quick draft</h2>
+        {canDraft ? (
+          <>
+            <p class="muted qd-note">
+              Saves a <strong>draft post</strong> as a real commit on
+              {' '}<strong>{record.repo!.fullName}</strong> ({record.repo!.branch}).
+            </p>
+            <input id="qd-title" type="text" maxlength="160" placeholder="Title" autocomplete="off" />
+            <textarea id="qd-body" placeholder="What's on your mind? Write a few lines and finish it later." rows="4"></textarea>
+            <div class="qd-foot">
+              <div class="grow"></div>
+              <button type="button" class="btn" id="qd-save" disabled>Save draft</button>
+            </div>
+            <p class="action-msg" id="qd-msg" role="status" hidden></p>
+          </>
         ) : (
-          <p class="muted err-inline">{analytics?.error ?? 'Analytics unavailable.'}</p>
+          <p class="muted">No Git repo connected — drafts are commits, so connect a repo first.</p>
         )}
       </section>
     </div>
-  )}
+
+    <div class="col-right">
+      <section class="panel" aria-label="Site health">
+        <h2>Site health</h2>
+        {health.map((c) => (
+          <div class="check" title={c.checked}>
+            <span class={`dot dot-${c.state}`}></span>
+            <span class="c-label">{c.label}</span>
+            <span class={`c-value c-${c.state}`}>{c.value}</span>
+          </div>
+        ))}
+        <p class="fineprint">Each row is a real check run on page load — hover a row to see what was checked.</p>
+      </section>
+
+      <section class="panel" aria-label="Connections">
+        <h2>Connections <a class="h-link" href={`/sites/${slug}/settings`}>Settings →</a></h2>
+        <div class="check">
+          <span class={`dot ${record.repo ? 'dot-ok' : 'dot-off'}`}></span>
+          <span class="c-label">{record.repo ? (record.repo.provider === 'gitlab' ? 'GitLab' : 'GitHub') : 'Git repo'}</span>
+          <span class="c-value">
+            {record.repo ? (
+              <a href={record.repo.url} target="_blank" rel="noreferrer">{record.repo.fullName}</a>
+            ) : 'not connected'}
+            {record.repo && ` · ${record.repo.branch}`}
+          </span>
+        </div>
+        {record.repo?.lastCommit && (
+          <div class="check">
+            <span class="dot dot-ok"></span>
+            <span class="c-label">Last commit</span>
+            <span class="c-value"><code>{record.repo.lastCommit}</code></span>
+          </div>
+        )}
+        <div class="check">
+          <span class={`dot ${record.cloudflare ? 'dot-ok' : 'dot-off'}`}></span>
+          <span class="c-label">Cloudflare</span>
+          <span class="c-value">{record.cloudflare ? `${record.cloudflare.name} (${record.cloudflare.kind})` : 'not connected'}</span>
+        </div>
+        <div class="check">
+          <span class={`dot ${record.url ? 'dot-ok' : 'dot-off'}`}></span>
+          <span class="c-label">Live site</span>
+          <span class="c-value">
+            {record.url ? (
+              <a href={record.url} target="_blank" rel="noreferrer">{record.url.replace(/^https?:\/\//, '')} ↗</a>
+            ) : 'no production URL set'}
+          </span>
+        </div>
+        <div class="check">
+          <span class={`dot ${record.stackiUrl ? 'dot-ok' : 'dot-off'}`}></span>
+          <span class="c-label">Stacki</span>
+          <span class="c-value">
+            {record.stackiUrl ? (
+              <a href={record.stackiUrl} target="_blank" rel="noreferrer">configured ↗</a>
+            ) : 'not configured'}
+          </span>
+        </div>
+      </section>
+
+      {analytics && analytics.ok && analytics.perDay.length > 0 && (
+        <section class="panel" aria-label="Visits per day">
+          <h2>Requests per day (7 days)</h2>
+          <ul class="perday">
+            {analytics.perDay.map((d) => (
+              <li><span class="pd-date">{d.date}</span><span class="pd-n">{d.requests.toLocaleString('en-US')}</span></li>
+            ))}
+          </ul>
+          <p class="fineprint">Source: Cloudflare Workers analytics (requests, not unique visitors).</p>
+        </section>
+      )}
+    </div>
+  </div>
 
   <!-- Interactive sitemap diagram island -->
   <SitemapDiagramSlot site={slug} repo={repoRef} />
 </SiteDashboardLayout>
 
+<script is:inline define:vars={{ slug: slug ?? '', canDraft }}>
+  (function () {
+    if (!canDraft) return;
+    const title = document.getElementById('qd-title');
+    const body = document.getElementById('qd-body');
+    const save = document.getElementById('qd-save');
+    const msg = document.getElementById('qd-msg');
+    if (!title || !save) return;
+
+    function renderMsg(text, isErr) {
+      msg.textContent = '';
+      msg.classList.toggle('is-err', Boolean(isErr));
+      const parts = String(text).split('/settings');
+      parts.forEach(function (part, i) {
+        if (i > 0) {
+          const a = document.createElement('a');
+          a.href = '/settings';
+          a.textContent = 'Settings';
+          msg.append(a);
+        }
+        msg.append(part);
+      });
+      msg.hidden = false;
+    }
+
+    title.addEventListener('input', function () {
+      save.disabled = !title.value.trim();
+    });
+
+    save.addEventListener('click', async function () {
+      save.disabled = true;
+      renderMsg('Committing draft…', false);
+      try {
+        const res = await fetch('/api/sites/' + encodeURIComponent(slug) + '/content-new', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'post',
+            title: title.value.trim(),
+            status: 'draft',
+            body: body.value,
+          }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (res.ok && data.ok) {
+          renderMsg('Draft committed as ' + data.path + ' ✓', false);
+          title.value = '';
+          body.value = '';
+        } else {
+          renderMsg(data.error || ('Draft failed (HTTP ' + res.status + ').'), true);
+          save.disabled = false;
+        }
+      } catch (err) {
+        renderMsg('Draft failed: ' + err.message, true);
+        save.disabled = false;
+      }
+    });
+  })();
+</script>
+
 <style>
-  .conn-cards {
+  .stacki-hint { font-size: 12.5px; color: var(--ax-text-3); }
+  .stacki-hint a { color: var(--ax-text-3); text-decoration: underline dotted; }
+  .stacki-hint a:hover { color: var(--ax-text-2); }
+
+  .stats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 14px;
     margin-bottom: 18px;
   }
-  .conn-card {
+  .stat {
     background: var(--ax-surface);
     border: 1px solid var(--ax-border);
     border-radius: var(--ax-r-box);
     padding: 14px 16px;
   }
-  .conn-card h2 {
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--ax-text-2);
-    margin: 0 0 8px;
+  .stat .l { color: var(--ax-text-2); font-size: 13px; }
+  .stat .v { font-size: 24px; font-weight: 600; margin: 4px 0 2px; letter-spacing: -.02em; }
+  .stat .v-err { color: var(--ax-error); }
+  .stat .d { font-size: 12.5px; color: var(--ax-text-3); }
+  .stat .d a { color: var(--ax-info); }
+  .err-inline { color: var(--ax-error); font-size: 12.5px; line-height: 1.5; }
+
+  .cols {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+    margin-bottom: 18px;
   }
-  .conn-card dl > div { display: flex; gap: 10px; padding: 4px 0; font-size: 13.5px; }
-  .conn-card dt { color: var(--ax-text-3); width: 100px; flex: none; }
-  .conn-card dd { color: var(--ax-text); min-width: 0; overflow-wrap: anywhere; }
-  .conn-card dd a { color: var(--ax-info); }
-  .conn-card code { font-family: ui-monospace, monospace; font-size: 12.5px; }
-  .muted { color: var(--ax-text-2); font-size: 13.5px; }
-  .err-inline { color: var(--ax-error); }
-  .perday { list-style: none; margin: 8px 0 0; padding: 0; font-size: 12.5px; }
-  .perday li { display: flex; justify-content: space-between; padding: 2px 0; color: var(--ax-text-2); }
+  .panel {
+    background: var(--ax-surface);
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-box);
+    padding: 16px 18px;
+    margin-bottom: 18px;
+  }
+  .panel h2 {
+    font-size: 14px; font-weight: 700;
+    margin: 0 0 12px;
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .h-link { color: var(--ax-info); font-size: 13px; font-weight: 500; }
+  .muted { color: var(--ax-text-2); font-size: 13.5px; line-height: 1.55; }
+  .muted strong { color: var(--ax-text); }
+
+  /* content list */
+  .row { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--ax-border); }
+  .row:last-child { border-bottom: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row .t { font-weight: 500; font-size: 13.5px; }
+  .row .m { color: var(--ax-text-3); font-size: 12.5px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row code { font-family: ui-monospace, monospace; font-size: 11.5px; }
+  .pill {
+    font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  }
+  .pill-published { background: var(--ax-success-muted, #e4f1de); color: var(--ax-success, #198100); }
+  .pill-draft { background: #f1f5f9; color: #475569; }
+
+  /* quick draft */
+  .qd-note { margin-bottom: 10px; }
+  .qd input, .qd textarea {
+    width: 100%;
+    font: inherit; font-size: 13.5px;
+    border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el);
+    background: var(--ax-bg);
+    color: var(--ax-text);
+    padding: 9px 11px;
+    margin-bottom: 8px;
+    box-sizing: border-box;
+  }
+  .qd textarea { resize: vertical; }
+  .qd-foot { display: flex; align-items: center; gap: 8px; }
+  .qd-foot .grow { flex: 1; }
+  .action-msg { font-size: 13px; color: var(--ax-text-2); margin: 8px 0 0; }
+  .action-msg.is-err { color: var(--ax-error); }
+  :global(.action-msg a) { color: var(--ax-info); }
+
+  /* health + connections */
+  .check {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 0; border-bottom: 1px solid var(--ax-border);
+    font-size: 13.5px;
+  }
+  .check:last-of-type { border-bottom: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot-ok { background: var(--ax-success, #198100); }
+  .dot-warn { background: #e6b400; }
+  .dot-err { background: var(--ax-error, #c9303a); }
+  .dot-off { background: #d4d4d4; }
+  .c-label { color: var(--ax-text); }
+  .c-value { margin-left: auto; color: var(--ax-text-2); font-size: 13px; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .c-value a { color: var(--ax-info); }
+  .c-value code { font-family: ui-monospace, monospace; font-size: 12px; }
+  .c-warn { color: var(--ax-on-warning, #6b5000); }
+  .c-err { color: var(--ax-error); }
+  .fineprint { color: var(--ax-text-3); font-size: 11.5px; margin: 10px 0 0; }
+  .perday { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+  .perday li { display: flex; justify-content: space-between; padding: 3px 0; color: var(--ax-text-2); }
   .perday .pd-n { font-variant-numeric: tabular-nums; color: var(--ax-text); }
-  .fineprint { color: var(--ax-text-3); font-size: 11.5px; margin-top: 8px; }
+
+  .btn {
+    height: 34px; padding: 0 14px; border-radius: var(--ax-r-el);
+    border: 1px solid var(--ax-border); background: var(--ax-surface);
+    color: var(--ax-text); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  }
+  .btn:disabled { opacity: .55; cursor: default; }
 </style>
