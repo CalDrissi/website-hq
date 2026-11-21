@@ -106,6 +106,10 @@ const canDraft = Boolean(record.repo);
     <a class="btn" href={`/sites/${slug}/pages?new=1`}>+ New page</a>
     {record.stackiUrl ? (
       <a class="btn primary" href={record.stackiUrl} target="_blank" rel="noreferrer">Edit in Stacki ↗</a>
+    ) : record.repo?.provider === 'gitlab' ? (
+      <span class="stacki-hint" title="Stacki Studio only supports GitHub repositories (it signs in and publishes through a GitHub App). This site's repo is on GitLab, so Stacki can't edit it — a Stacki limitation, not a configuration gap.">
+        <a href={`/sites/${slug}/settings`}>Stacki: GitHub repos only</a>
+      </span>
     ) : (
       <span class="stacki-hint" title="No Stacki URL configured for this site — add one in site settings to get the Edit in Stacki button.">
         <a href={`/sites/${slug}/settings`}>Stacki not configured</a>

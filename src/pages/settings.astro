@@ -33,6 +33,36 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
 
 const stored = await readConnections(env.DATA);
 
+// Stacki Studio integration — state is probed LIVE against the deployment
+// (never assumed). `/studio` serves the sign-in page; `/studio/auth/login`
+// 302s into GitHub OAuth. While the owner's GitHub App doesn't exist yet the
+// redirect carries the placeholder `client_id=PENDING_GITHUB_APP`, which is
+// how we distinguish "deployed, awaiting App creds" from "fully configured".
+const stackiUrl = (env.STACKI_STUDIO_URL ?? '').trim() || null;
+let stackiState: 'unreachable' | 'awaiting-github-app' | 'auth-configured' = 'unreachable';
+let stackiDetail = 'No deployment URL configured (STACKI_STUDIO_URL).';
+if (stackiUrl) {
+  try {
+    const probe = await fetch(`${stackiUrl}/studio/auth/login`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+    });
+    const location = probe.headers.get('location') ?? '';
+    const oauthStart = probe.status >= 300 && probe.status < 400 && location.includes('github.com/login/oauth');
+    if (oauthStart && !location.includes('client_id=PENDING')) {
+      stackiState = 'auth-configured';
+      stackiDetail = 'Live — sign-in redirects to GitHub OAuth with real App credentials.';
+    } else if (oauthStart || probe.status < 500) {
+      stackiState = 'awaiting-github-app';
+      stackiDetail = 'Deployed — login screen live, GitHub App credentials still pending (owner step).';
+    } else {
+      stackiDetail = `Deployment error: HTTP ${probe.status} on /studio/auth/login.`;
+    }
+  } catch {
+    stackiDetail = 'Deployment not reachable.';
+  }
+}
+
 interface CardState {
   connected: boolean;
   username?: string;
@@ -181,6 +211,39 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
             {cards.cloudflare.connected ? 'Replace token' : 'Connect'}
           </button>
         </form>
+      </article>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Integrations</h2>
+    <p class="section-sub">
+      Self-hosted tools deployed next to Website HQ on the same Cloudflare
+      account. Status is probed live on page load — nothing here is assumed.
+    </p>
+
+    <div class="cards">
+      <!-- Stacki Studio -->
+      <article class="card" data-integration="stacki">
+        <h3>Stacki Studio</h3>
+        {stackiUrl ? (
+          <div class="connected">
+            <p class={stackiState === 'auth-configured' ? 'ok' : 'meta'}>
+              {stackiState === 'auth-configured' && <>Configured — GitHub sign-in active</>}
+              {stackiState === 'awaiting-github-app' && <>Deployed — awaiting GitHub App credentials</>}
+              {stackiState === 'unreachable' && <>Not reachable</>}
+            </p>
+            <p class="meta">{stackiDetail}</p>
+            <p class="meta">
+              Visual CMS for Astro. One installation edits exactly one GitHub
+              repo (currently <code>CalDrissi/stacki-studio</code>); GitLab-backed
+              fleet sites can't use it — that's a Stacki limitation, not a config gap.
+            </p>
+            <a class="btn" href={`${stackiUrl}/studio`} target="_blank" rel="noreferrer">Open Stacki ↗</a>
+          </div>
+        ) : (
+          <p class="meta">{stackiDetail}</p>
+        )}
       </article>
     </div>
   </section>

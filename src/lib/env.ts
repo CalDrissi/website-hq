@@ -29,6 +29,12 @@ export interface RuntimeEnv {
    * When unset, gitlab.com is used.
    */
   GITLAB_URL?: string;
+  /**
+   * Base URL of the Stacki Studio deployment (wrangler var), e.g.
+   * `https://stacki.virtusoperandi.com`. The /settings page probes
+   * `<url>/studio` live to report deployed/auth state — never faked.
+   */
+  STACKI_STUDIO_URL?: string;
 }
 
 export async function getEnv(): Promise<RuntimeEnv> {

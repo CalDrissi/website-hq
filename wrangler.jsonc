@@ -26,6 +26,14 @@
     { "binding": "SESSION", "id": "31d3e166f17b4f10be17455df572f952" }
   ],
 
+  // --- Integrations ---
+  // Stacki Studio (visual CMS) deployment on this account; the /settings page
+  // probes it live to show deployed/auth state. One Stacki installation edits
+  // exactly ONE configured GitHub repo (no per-repo URL scheme).
+  "vars": {
+    "STACKI_STUDIO_URL": "https://stacki.virtusoperandi.com"
+  },
+
   // --- R2 media library ---
   // One bucket for the whole fleet; per-site objects live under the key prefix
   // `sites/<slug>/`. Created live via `wrangler r2 bucket create website-hq-media`
