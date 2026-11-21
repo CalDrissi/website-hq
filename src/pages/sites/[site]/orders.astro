@@ -14,6 +14,9 @@ import type { SiteSummary } from '../../../components/site-dashboard/SiteSidebar
 import { getEnv } from '../../../lib/env';
 import { getSiteBySlug } from '../../../lib/store';
 import { listOrders, getIngestSecret } from '../../../lib/capture';
+import { readAppSettings } from '../../../lib/app-settings';
+import { getFxRates, convertRevenueMap, displayRate } from '../../../lib/fx';
+import { resolveStripeKey, listSiteCharges, type StripeCharge } from '../../../lib/stripe';
 
 export const prerender = false;
 
@@ -59,6 +62,39 @@ const avgLabel =
         .join(' · ');
 const cancelled30 = recent.filter((o) => o.status === 'cancelled').length;
 const currencies = [...new Set(orders.map((o) => o.currency))];
+
+// --- optional FX conversion of the 30-day revenue to the HQ base currency ---
+// The per-currency breakdown above stays; this adds an auditable converted total.
+const appSettings = await readAppSettings(env.DATA);
+const baseCurrency = appSettings.baseCurrency;
+const revenueMap: Record<string, number> = {};
+for (const [c, n] of revenueByCurrency) revenueMap[c] = n;
+const fx = revenueByCurrency.size > 0 ? await getFxRates(env.DATA) : null;
+const converted = fx ? convertRevenueMap(revenueMap, baseCurrency, fx.rates) : null;
+const fxUnavailable = revenueByCurrency.size > 0 && !converted;
+const rateLines: Array<{ cur: string; rate: number }> =
+  fx && converted
+    ? converted.converted
+        .filter((c) => c !== baseCurrency)
+        .map((c) => ({ cur: c, rate: displayRate(c, baseCurrency, fx.rates) ?? 0 }))
+        .filter((r) => r.rate > 0)
+    : [];
+
+// --- Stripe source: REAL recent charges for this site (metadata.site=<slug>) ---
+// Honest key-gated. No key → null (card shows "not connected"). Key but no
+// matching charges → empty list. We never fabricate orders.
+const stripeKey = await resolveStripeKey(env);
+let stripeCharges: StripeCharge[] | null = null;
+let stripeError: string | null = null;
+if (stripeKey) {
+  const res = await listSiteCharges(stripeKey, slug ?? '');
+  if (res.ok) stripeCharges = res.charges;
+  else stripeError = res.error;
+}
+const fmtStripeDate = (iso: string) => {
+  const d = new Date(iso);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
 
 const ingestUrl = `${Astro.url.origin}/api/public/${slug}/order`;
 const snippet = `fetch('${ingestUrl}', {
@@ -130,7 +166,17 @@ const snippet = `fetch('${ingestUrl}', {
         <div class="stat">
           <div class="l">Revenue · 30 days</div>
           <div class="v sm-v">{revenueLabel}</div>
-          <div class="d mut">paid + fulfilled only</div>
+          {converted ? (
+            <div class="d mut">
+              ≈ {converted.total.toLocaleString('en-US', { maximumFractionDigits: 2 })} {baseCurrency}
+              {converted.unconverted.length > 0 && <> · {converted.unconverted.join(', ')} no rate</>}
+              {fx && <> · as of {fx.fetchedAt.slice(0, 10)}</>}
+            </div>
+          ) : fxUnavailable ? (
+            <div class="d mut">paid + fulfilled only · FX unavailable</div>
+          ) : (
+            <div class="d mut">paid + fulfilled only</div>
+          )}
         </div>
         <div class="stat">
           <div class="l">Avg order</div>
@@ -179,6 +225,44 @@ const snippet = `fetch('${ingestUrl}', {
       <p class="action-msg" id="or-msg" role="status" hidden></p>
     </div>
   )}
+
+  <section class="panel stripe-panel">
+    <h2 class="stripe-h">
+      Stripe
+      <span class="src-tag">{stripeKey ? 'real charges · read-only' : 'not connected'}</span>
+    </h2>
+    {!stripeKey ? (
+      <p class="muted">
+        Not connected — paste a Stripe secret key in <a href="/settings">Settings → Integrations</a> to
+        pull real payments for this site. Charges are matched by
+        <code>metadata.site = "{slug}"</code> on the PaymentIntent (read-only; nothing is written to Stripe).
+      </p>
+    ) : stripeError ? (
+      <p class="muted err-text">Stripe error: {stripeError}</p>
+    ) : stripeCharges && stripeCharges.length > 0 ? (
+      <table class="or-table-inline">
+        <thead>
+          <tr><th>Payment</th><th class="r">Amount</th><th>Status</th><th>Description</th><th>Date</th></tr>
+        </thead>
+        <tbody>
+          {stripeCharges.map((c) => (
+            <tr>
+              <td class="or-id">{c.id}</td>
+              <td class="r or-amt">{c.amount.toLocaleString('en-US', { maximumFractionDigits: 2 })} {c.currency}</td>
+              <td><span class={`pill ${c.status === 'succeeded' ? 'pub' : c.status === 'canceled' ? 'refund' : 'pend'}`}>{c.status}</span></td>
+              <td class="or-items">{c.description ?? '—'}</td>
+              <td class="or-dim">{fmtStripeDate(c.created)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    ) : (
+      <p class="muted">
+        Connected, but no Stripe charges tagged <code>metadata.site = "{slug}"</code> were found.
+        Add that metadata on your checkout's PaymentIntents and real payments appear here — no sample rows.
+      </p>
+    )}
+  </section>
 
   <dialog class="dialog" id="or-del-dialog">
     <form class="dialog-form" method="dialog">
@@ -460,4 +544,27 @@ const snippet = `fetch('${ingestUrl}', {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap;
   }
+
+  .stripe-panel { margin-top: 18px; }
+  .stripe-h {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+  }
+  .stripe-h .src-tag { color: var(--ax-text-3); font-size: 12px; font-weight: 400; }
+  .stripe-panel code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px;
+    background: var(--ax-bg); border: 1px solid var(--ax-border); border-radius: 4px; padding: 1px 5px;
+  }
+  .stripe-panel .err-text { color: var(--ax-error, #c9303a); }
+  .stripe-panel a { color: var(--ax-info, #0074e2); }
+  .or-table-inline { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
+  .or-table-inline th {
+    text-align: left; font-size: 12px; font-weight: 500; color: var(--ax-text-3);
+    padding: 8px 12px; border-bottom: 1px solid var(--ax-border); white-space: nowrap;
+  }
+  .or-table-inline td {
+    padding: 10px 12px; border-bottom: 1px solid #f0f0f0; font-size: 13px; white-space: nowrap;
+  }
+  .or-table-inline tr:last-child td { border-bottom: 0; }
+  .or-table-inline .r { text-align: right; }
+  .or-table-inline .or-items { color: var(--ax-text-2); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 </style>

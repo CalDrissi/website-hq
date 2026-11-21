@@ -22,6 +22,7 @@ import { getSitemapForSite, isPostPage } from '../../../lib/sitemap-data';
 import { getContentMeta, type ContentFileMeta } from '../../../lib/content-meta';
 import { auditLiveSite, seoScore, type LiveSeoAudit, type SeoCheck, type CheckStatus } from '../../../lib/seo-audit';
 import type { SitemapPage } from '../../../sitemap/types';
+import { getGscState, querySearchPerformance, type GscMetrics } from '../../../lib/gsc';
 
 export const prerender = false;
 
@@ -109,6 +110,20 @@ issues.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'high' ? -
 
 const statusDot = (s: CheckStatus) => (s === 'pass' ? 'g' : s === 'warn' ? 'a' : 'r');
 const liveHost = record.url ? record.url.replace(/^https?:\/\//, '').replace(/\/+$/, '') : '';
+
+// --- Search performance (Google Search Console) — honest, key-gated ---
+// With no Google OAuth creds configured, this stays the honest unconfigured
+// state ("OAuth not configured — set GOOGLE_OAUTH_CLIENT_ID/SECRET"). Only when
+// creds AND a per-site token exist do we run a REAL Search Analytics query.
+const gsc = await getGscState(env, slug ?? '');
+let gscMetrics: GscMetrics | null = null;
+let gscError: string | null = null;
+if (gsc.configured && gsc.siteConnected && record.url) {
+  const q = await querySearchPerformance(env, slug ?? '', record.url);
+  if (q.ok) gscMetrics = q.metrics;
+  else gscError = q.error;
+}
+const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
 ---
 
 <SiteDashboardLayout site={site} title="SEO" activePage="seo">
@@ -152,6 +167,45 @@ const liveHost = record.url ? record.url.replace(/^https?:\/\//, '').replace(/\/
       </div>
     </div>
   )}
+
+  <section class="panel">
+    <h2>
+      Search performance
+      <span class="count">Google Search Console</span>
+    </h2>
+    {!gsc.configured ? (
+      <div class="gsc-unconfig">
+        <p class="muted">{gsc.unconfiguredReason}</p>
+        <p class="muted">
+          Search Console needs a Google OAuth app. Once the owner sets
+          <code>GOOGLE_OAUTH_CLIENT_ID</code> and <code>GOOGLE_OAUTH_CLIENT_SECRET</code>
+          as Worker secrets, a "Connect Google Search Console" button appears here and real
+          clicks / impressions / CTR / position for {liveHost || 'this site'} are queried.
+          No Search Console numbers are shown until then — nothing is estimated.
+        </p>
+        <a class="btn" href={gsc.docsUrl} target="_blank" rel="noreferrer">GSC authorization docs ↗</a>
+      </div>
+    ) : !gsc.siteConnected ? (
+      <div class="gsc-unconfig">
+        <p class="muted">
+          Google OAuth is configured, but this site is not connected to Search Console yet.
+        </p>
+        <a class="btn primary" href={`/api/sites/${slug}/gsc/start`}>Connect Google Search Console</a>
+      </div>
+    ) : gscError ? (
+      <p class="error">{gscError}</p>
+    ) : gscMetrics ? (
+      <div class="gsc-stats">
+        <div class="gsc-stat"><div class="gl">Clicks</div><div class="gv">{gscMetrics.clicks.toLocaleString('en-US')}</div></div>
+        <div class="gsc-stat"><div class="gl">Impressions</div><div class="gv">{gscMetrics.impressions.toLocaleString('en-US')}</div></div>
+        <div class="gsc-stat"><div class="gl">CTR</div><div class="gv">{pct(gscMetrics.ctr)}</div></div>
+        <div class="gsc-stat"><div class="gl">Avg position</div><div class="gv">{gscMetrics.position.toFixed(1)}</div></div>
+        <p class="muted gsc-range">{gscMetrics.startDate} → {gscMetrics.endDate}{gsc.connectedAs ? ` · ${gsc.connectedAs}` : ''}</p>
+      </div>
+    ) : (
+      <p class="muted">Connected — no Search Console data returned for this window yet.</p>
+    )}
+  </section>
 
   <section class="panel">
     <h2>Issues <span class="count">{issues.length} open</span></h2>
@@ -485,4 +539,18 @@ const liveHost = record.url ? record.url.replace(/^https?:\/\//, '').replace(/\/
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap;
   }
+
+  .gsc-unconfig { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+  .gsc-unconfig code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    background: var(--ax-bg); border: 1px solid var(--ax-border); border-radius: 4px; padding: 1px 5px;
+  }
+  .gsc-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; align-items: start; }
+  .gsc-stat {
+    background: var(--ax-bg); border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el); padding: 12px 14px;
+  }
+  .gsc-stat .gl { color: var(--ax-text-2); font-size: 12.5px; }
+  .gsc-stat .gv { font-size: 22px; font-weight: 600; margin-top: 4px; letter-spacing: -.02em; }
+  .gsc-range { grid-column: 1 / -1; margin-top: 2px; }
 </style>

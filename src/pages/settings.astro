@@ -25,6 +25,7 @@ import {
   DEFAULT_EMAIL_FROM,
   DEFAULT_EMAIL_TO,
 } from '../lib/notify-email';
+import { readAppSettings } from '../lib/app-settings';
 
 export const prerender = false;
 
@@ -83,6 +84,11 @@ const tags = Array.from(new Set(allSites.flatMap((s) => s.tags ?? []))).sort((a,
 );
 
 const stored = await readConnections(env.DATA);
+
+// Display base currency for the revenue rollups (default USD).
+const appSettings = await readAppSettings(env.DATA);
+const COMMON_CURRENCIES = ['USD', 'EUR', 'GBP', 'MAD', 'CAD', 'AUD', 'CHF', 'JPY', 'AED', 'SAR'];
+const currencyOptions = Array.from(new Set([appSettings.baseCurrency, ...COMMON_CURRENCIES]));
 
 // Stacki Studio integration — state is probed LIVE against the deployment
 // (never assumed). `/studio` serves the sign-in page; `/studio/auth/login`
@@ -274,6 +280,33 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
     </p>
 
     <div class="cards">
+      <!-- Stripe (payments) -->
+      <article class="card" data-provider="stripe">
+        <h3>Stripe</h3>
+        {stored.stripe ? (
+          <div class="connected" data-state="connected">
+            <p class="ok">Connected: <strong>{stored.stripe.username}</strong></p>
+            <p class="meta">Key {stored.stripe.masked} · added {stored.stripe.connectedAt?.slice(0, 10)}</p>
+            <button type="button" class="btn" data-disconnect="stripe">Disconnect</button>
+          </div>
+        ) : (
+          <p class="meta">
+            Not connected — paste a Stripe secret key to pull real orders/payments.
+            Per-site orders list charges tagged <code>metadata.site=&lt;slug&gt;</code> (read-only).
+          </p>
+        )}
+        <form class="conn-form" data-provider="stripe">
+          <label>
+            Secret key <span class="hint">(sk_live_… / sk_test_… / restricted rk_…)</span>
+            <input type="password" name="token" autocomplete="off" placeholder="sk_live_…" required />
+          </label>
+          <p class="form-msg" role="alert" hidden></p>
+          <button type="submit" class="btn primary">
+            {stored.stripe ? 'Replace key' : 'Connect'}
+          </button>
+        </form>
+      </article>
+
       <!-- Stacki Studio -->
       <article class="card" data-integration="stacki">
         <h3>Stacki Studio</h3>
@@ -296,6 +329,32 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
           <p class="meta">{stackiDetail}</p>
         )}
       </article>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Revenue</h2>
+    <p class="section-sub">
+      The display base currency for converted revenue totals on
+      <a href="/business">/business</a> and the per-site Orders screens. The
+      honest per-currency breakdown is always kept alongside; FX rates are the
+      free ECB reference rates (frankfurter.app), fetched server-side and cached.
+      If FX is unavailable, screens show per-currency only with an
+      "FX unavailable" note — no rate is ever invented.
+    </p>
+    <div class="card team-card">
+      <h3>Base currency</h3>
+      <div class="email-row">
+        <label class="toggle" style="gap:10px">
+          Convert totals to
+          <select id="base-currency">
+            {currencyOptions.map((c) => (
+              <option value={c} selected={c === appSettings.baseCurrency}>{c}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p class="form-msg" id="base-currency-msg" role="status" hidden></p>
     </div>
   </section>
 
@@ -575,6 +634,30 @@ const cards: Record<'gitlab' | 'github' | 'cloudflare', CardState> = {
         } else {
           const reason = data.attempt && data.attempt.error ? data.attempt.error : (data.error || 'unknown error');
           showEmailMsg('email channel unavailable: ' + reason, true);
+        }
+      });
+    }
+
+    // Base currency for revenue rollups.
+    const baseCur = document.getElementById('base-currency');
+    const baseCurMsg = document.getElementById('base-currency-msg');
+    if (baseCur) {
+      baseCur.addEventListener('change', async function () {
+        const res = await fetch('/api/settings', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ baseCurrency: baseCur.value }),
+        });
+        const data = await res.json().catch(function () { return {}; });
+        if (baseCurMsg) {
+          if (res.ok && data.ok) {
+            baseCurMsg.textContent = 'Base currency set to ' + data.baseCurrency + ' ✓ (business/orders totals update on reload).';
+            baseCurMsg.style.color = 'var(--ax-success, #198100)';
+          } else {
+            baseCurMsg.textContent = data.error || 'Failed to save.';
+            baseCurMsg.style.color = '';
+          }
+          baseCurMsg.hidden = false;
         }
       });
     }

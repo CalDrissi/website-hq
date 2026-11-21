@@ -45,6 +45,13 @@ export interface RuntimeEnv {
   NOTIFY_EMAIL_FROM?: string;
   /** Alert recipient (must match the binding's destination_address). */
   NOTIFY_EMAIL_TO?: string;
+  /**
+   * Google OAuth app credentials (Worker secrets) for Search Console. When
+   * EITHER is missing, the SEO screen shows the honest "OAuth not configured"
+   * state (src/lib/gsc.ts) — never fake Search Console numbers.
+   */
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
 }
 
 export async function getEnv(): Promise<RuntimeEnv> {

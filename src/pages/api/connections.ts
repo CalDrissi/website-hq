@@ -29,6 +29,7 @@ import {
   validateCloudflareToken,
   type ConnectionProvider,
 } from '../../lib/connections';
+import { validateStripeKey, stripeIdentity } from '../../lib/stripe';
 import { normalizeGitLabUrl } from '../../gitlab/repo';
 
 export const prerender = false;
@@ -54,6 +55,7 @@ export const GET: APIRoute = async ({ cookies }) => {
     gitlab: Boolean((env.GITLAB_TOKEN ?? '').trim()),
     github: Boolean((env.GITHUB_TOKEN ?? '').trim()),
     cloudflare: Boolean((env.CF_API_TOKEN ?? '').trim()),
+    stripe: false, // Stripe has no Worker-secret fallback — connection only.
   };
 
   const connections = Object.fromEntries(
@@ -108,7 +110,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   }
 
   if (!isProvider(body.provider)) {
-    return json({ error: 'provider must be "gitlab", "github" or "cloudflare".' }, 400);
+    return json({ error: 'provider must be "gitlab", "github", "cloudflare" or "stripe".' }, 400);
   }
   const provider = body.provider;
   const token = typeof body.token === 'string' ? body.token.trim() : '';
@@ -119,7 +121,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   let baseUrl: string | null = null;
   let accountId: string | undefined;
 
-  if (provider === 'gitlab') {
+  if (provider === 'stripe') {
+    const result = await validateStripeKey(token);
+    if (!result.ok) return json({ error: result.error }, 400);
+    username = stripeIdentity(result.account);
+  } else if (provider === 'gitlab') {
     const rawBase = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : '';
     if (rawBase && !normalizeGitLabUrl(rawBase)) {
       return json({ error: 'GitLab URL must be an http(s) URL (e.g. https://gitlab.example.com).' }, 400);
@@ -195,7 +201,7 @@ export const DELETE: APIRoute = async ({ request, cookies }) => {
     return json({ error: 'Invalid JSON body.' }, 400);
   }
   if (!isProvider(body.provider)) {
-    return json({ error: 'provider must be "gitlab", "github" or "cloudflare".' }, 400);
+    return json({ error: 'provider must be "gitlab", "github", "cloudflare" or "stripe".' }, 400);
   }
 
   await deleteConnection(env.DATA, body.provider);

@@ -33,6 +33,8 @@ export const AUDIT_ACTIONS = [
   'secret.disable',
   'connection.set',
   'connection.remove',
+  'settings.set',
+  'gsc.connect',
   'media.upload',
   'media.delete',
   'media.alt',

@@ -17,9 +17,14 @@ import type { RuntimeEnv } from './env';
 import { getCfAccountId } from './env';
 import { normalizeGitLabUrl } from '../gitlab/repo';
 
-export type ConnectionProvider = 'gitlab' | 'github' | 'cloudflare';
+export type ConnectionProvider = 'gitlab' | 'github' | 'cloudflare' | 'stripe';
 
-export const CONNECTION_PROVIDERS: ConnectionProvider[] = ['gitlab', 'github', 'cloudflare'];
+export const CONNECTION_PROVIDERS: ConnectionProvider[] = [
+  'gitlab',
+  'github',
+  'cloudflare',
+  'stripe',
+];
 
 /** One stored connection. `enc` is the AES-GCM encrypted token ("ivB64.ctB64"). */
 export interface StoredConnection {

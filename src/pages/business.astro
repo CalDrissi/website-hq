@@ -26,10 +26,13 @@ import {
   rollupOrders,
   sumCurrencyMaps,
   formatRevenue,
+  formatAmount,
   REVENUE_WINDOW_DAYS,
   type LeadRollup,
   type OrderRollup,
 } from '../lib/business-rollup';
+import { readAppSettings } from '../lib/app-settings';
+import { getFxRates, convertRevenueMap, displayRate } from '../lib/fx';
 
 export const prerender = false;
 
@@ -91,6 +94,27 @@ rows.sort(
 const totalLeads = sumLeadRollups(rows.map((r) => r.leads));
 const totalOrders = rows.reduce((n, r) => n + r.orders.count, 0);
 const totalRevenue = sumCurrencyMaps(rows.map((r) => r.orders.revenue));
+
+// --- optional FX conversion to the admin-selected base (honest, auditable) ---
+// The per-currency breakdown above is ALWAYS shown; this adds a converted total
+// on top. If FX is unavailable (no rates), we show nothing extra but a note.
+const appSettings = await readAppSettings(env.DATA);
+const baseCurrency = appSettings.baseCurrency;
+const fx = await getFxRates(env.DATA);
+const revenueCurrencies = Object.keys(totalRevenue);
+const converted =
+  fx && revenueCurrencies.length > 0
+    ? convertRevenueMap(totalRevenue, baseCurrency, fx.rates)
+    : null;
+// Auditable per-currency rate lines for the ones we converted.
+const rateLines: Array<{ cur: string; rate: number }> =
+  fx && converted
+    ? converted.converted
+        .filter((c) => c !== baseCurrency)
+        .map((c) => ({ cur: c, rate: displayRate(c, baseCurrency, fx.rates) ?? 0 }))
+        .filter((r) => r.rate > 0)
+    : [];
+const fxUnavailable = revenueCurrencies.length > 0 && !converted;
 const sitesWithAnalytics = rows.filter((r) => r.reqPerDay !== null);
 const totalReqPerDay = sitesWithAnalytics.reduce((n, r) => n + (r.reqPerDay ?? 0), 0);
 const deployed = rows.filter((r) => r.status === 'healthy').length;
@@ -181,7 +205,26 @@ const hasAnyCapture = totalLeads.total > 0 || rows.some((r) => r.orders.count > 
           <div class="kpi">
             <div class="label">Revenue · {REVENUE_WINDOW_DAYS}d</div>
             <div class="value rev">{formatRevenue(totalRevenue)}</div>
-            <div class="delta">per currency, cancelled orders excluded</div>
+            {converted ? (
+              <div class="delta">
+                ≈ <strong>{formatAmount(converted.total, baseCurrency)}</strong> converted
+                {converted.unconverted.length > 0 && (
+                  <> · {converted.unconverted.join(', ')} not converted (no rate)</>
+                )}
+                {fx && (
+                  <>
+                    <br />as of {fx.fetchedAt.slice(0, 10)}{fx.sourceDate ? ` (ECB ${fx.sourceDate})` : ''}
+                    {rateLines.length > 0 && (
+                      <> · {rateLines.map((r) => `1 ${r.cur}=${r.rate} ${baseCurrency}`).join(', ')}</>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : fxUnavailable ? (
+              <div class="delta">per currency, cancelled orders excluded · FX unavailable</div>
+            ) : (
+              <div class="delta">per currency, cancelled orders excluded</div>
+            )}
           </div>
           <div class="kpi">
             <div class="label">Requests/day</div>
