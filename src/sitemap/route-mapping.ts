@@ -383,12 +383,37 @@ function collectNextAppRoutes(files: string[]): Map<string, string> {
   return routes;
 }
 
-/** Collect routes for a plain static site: every `*.html` file in the repo. */
+/**
+ * Directory segments the static-HTML mapper must never treat as pages:
+ * build output, served assets, dependencies and theme fragments. Without this
+ * the fallback hoovers every .html in the repo (e.g. public/lib-frags/*).
+ */
+const STATIC_HTML_EXCLUDED_SEGMENTS = new Set([
+  'public',
+  'assets',
+  'dist',
+  'build',
+  'node_modules',
+  'vendor',
+  'lib-frags',
+]);
+
+/**
+ * Sanity ceiling for the static-HTML fallback: a hand-written static site has
+ * at most a few dozen pages. More than this means we're mis-reading build
+ * output or a framework repo we failed to recognize — better to return the
+ * honest "couldn't recognize this layout" 422 than render garbage.
+ */
+export const MAX_STATIC_HTML_PAGES = 150;
+
+/** Collect routes for a plain static site: every plausible `*.html` page. */
 function collectStaticHtmlRoutes(files: string[]): Map<string, string> {
   const routes = new Map<string, string>();
   for (const raw of files) {
     const file = cleanPath(raw);
     if (hasIgnoredSegment(file)) continue;
+    if (file.split('/').some((seg) => STATIC_HTML_EXCLUDED_SEGMENTS.has(seg.toLowerCase())))
+      continue;
     if (extOf(file) !== '.html') continue;
     const route = fileToRoutePath(file);
     if (!routes.has(route)) routes.set(route, file);
@@ -432,23 +457,89 @@ function hasContentPlanPages(files: string[]): boolean {
   });
 }
 
-/**
- * Detect the repo layout from its file list — priority order: Astro, Next.js
- * app router, Next.js pages router, content-plan `pages/`, static HTML.
- * Returns null when none applies (callers keep their 422).
- */
-export function detectRepoLayout(files: string[]): RepoLayout | null {
+/** App-framework layouts (detectable at the repo root OR one dir deep). */
+function detectAppLayout(files: string[]): RepoLayout | null {
   if (hasAstroPages(files)) return 'astro';
   if (collectNextAppRoutes(files).size > 0) return 'nextjs-app';
   if (nextPagesDir(files)) return 'nextjs-pages';
-  if (hasContentPlanPages(files)) return 'content-plan';
-  if (collectStaticHtmlRoutes(files).size > 0) return 'static-html';
   return null;
+}
+
+/** Top-level dirs never worth scanning as an app root. */
+const SUBFOLDER_SKIP = new Set(['node_modules', 'dist', 'build', 'public', 'assets', 'vendor']);
+
+/** Unique scannable top-level directories of a repo file list, sorted. */
+function topLevelDirs(files: string[]): string[] {
+  const dirs = new Set<string>();
+  for (const raw of files) {
+    const file = cleanPath(raw);
+    const slash = file.indexOf('/');
+    if (slash <= 0) continue;
+    const dir = file.slice(0, slash);
+    if (dir.startsWith('_') || dir.startsWith('.')) continue;
+    if (SUBFOLDER_SKIP.has(dir.toLowerCase())) continue;
+    dirs.add(dir);
+  }
+  return [...dirs].sort();
+}
+
+/** The sub-list of `files` under `dir/`, with the prefix stripped. */
+function filesUnder(files: string[], dir: string): string[] {
+  const prefix = dir + '/';
+  const out: string[] = [];
+  for (const raw of files) {
+    const file = cleanPath(raw);
+    if (file.startsWith(prefix)) out.push(file.slice(prefix.length));
+  }
+  return out;
+}
+
+export interface RepoLayoutDetection {
+  layout: RepoLayout;
+  /**
+   * Directory the detected app lives in, '' when it is the repo root.
+   * E.g. an Astro project whose astro.config + src/pages sit under
+   * `astro-site/` detects as { layout: 'astro', root: 'astro-site' }:
+   * routes are mapped relative to that dir (still site-relative URLs) and
+   * source files keep their full repo-root-relative path for links.
+   */
+  root: string;
+}
+
+/**
+ * Detect the repo layout from its file list — priority order:
+ *   1. app framework at the repo root (Astro, Next.js app, Next.js pages),
+ *   2. content-plan `pages/` at the root,
+ *   3. app framework ONE directory level deep (e.g. `astro-site/src/pages`) —
+ *      a detected app ALWAYS beats the static-HTML fallback,
+ *   4. plain static *.html — only when the page count is plausible
+ *      (≤ {@link MAX_STATIC_HTML_PAGES}); otherwise null (callers' 422).
+ */
+export function detectRepoLayoutDetailed(files: string[]): RepoLayoutDetection | null {
+  const rootApp = detectAppLayout(files);
+  if (rootApp) return { layout: rootApp, root: '' };
+  if (hasContentPlanPages(files)) return { layout: 'content-plan', root: '' };
+  for (const dir of topLevelDirs(files)) {
+    const sub = detectAppLayout(filesUnder(files, dir));
+    if (sub) return { layout: sub, root: dir };
+  }
+  const staticRoutes = collectStaticHtmlRoutes(files);
+  if (staticRoutes.size > 0 && staticRoutes.size <= MAX_STATIC_HTML_PAGES) {
+    return { layout: 'static-html', root: '' };
+  }
+  return null;
+}
+
+/** Layout-only view of {@link detectRepoLayoutDetailed} (existing callers). */
+export function detectRepoLayout(files: string[]): RepoLayout | null {
+  return detectRepoLayoutDetailed(files)?.layout ?? null;
 }
 
 export interface AutoSitemapResult {
   sitemap: Sitemap;
   layout: RepoLayout;
+  /** Subfolder the app lives in ('' = repo root) — see {@link RepoLayoutDetection}. */
+  root: string;
 }
 
 /**
@@ -460,36 +551,52 @@ export function buildSitemapAuto(
   files: string[],
   opts: Pick<BuildFromFileListOptions, 'siteId' | 'siteName' | 'generatedAt'>,
 ): AutoSitemapResult | null {
-  const layout = detectRepoLayout(files);
-  if (!layout) return null;
+  const detected = detectRepoLayoutDetailed(files);
+  if (!detected) return null;
+  const { layout, root } = detected;
 
+  // For a subfolder app, map routes relative to that dir (URLs stay
+  // site-relative: astro-site/src/pages/fr/index.astro → "/fr") …
+  const scoped = root ? filesUnder(files, root) : files;
+
+  let sitemap: Sitemap | null = null;
   switch (layout) {
-    case 'astro': {
-      const sitemap = buildSitemapFromFileList(files, opts);
-      return sitemap ? { sitemap, layout } : null;
-    }
+    case 'astro':
+      sitemap = buildSitemapFromFileList(scoped, opts);
+      break;
     case 'nextjs-app':
-      return { sitemap: sitemapFromRouteMap(collectNextAppRoutes(files), opts), layout };
+      sitemap = sitemapFromRouteMap(collectNextAppRoutes(scoped), opts);
+      break;
     case 'nextjs-pages': {
-      const dir = nextPagesDir(files)!;
-      const sitemap = buildSitemapFromFileList(files, {
+      const dir = nextPagesDir(scoped)!;
+      sitemap = buildSitemapFromFileList(scoped, {
         ...opts,
         pagesDir: dir,
         contentDir: 'src/content',
         pageExtensions: NEXT_PAGE_EXTENSIONS,
         excludeTopDirs: ['api'],
       });
-      return sitemap ? { sitemap, layout } : null;
+      break;
     }
-    case 'content-plan': {
-      const sitemap = buildSitemapFromFileList(files, {
+    case 'content-plan':
+      sitemap = buildSitemapFromFileList(scoped, {
         ...opts,
         pagesDir: 'pages',
         contentDir: 'content',
       });
-      return sitemap ? { sitemap, layout } : null;
-    }
+      break;
     case 'static-html':
-      return { sitemap: sitemapFromRouteMap(collectStaticHtmlRoutes(files), opts), layout };
+      sitemap = sitemapFromRouteMap(collectStaticHtmlRoutes(scoped), opts);
+      break;
   }
+  if (!sitemap) return null;
+
+  // … while source files stay repo-root-relative so provider links resolve.
+  if (root) {
+    for (const page of sitemap.pages) {
+      if (page.sourceFile) page.sourceFile = `${root}/${page.sourceFile}`;
+    }
+  }
+
+  return { sitemap, layout, root };
 }

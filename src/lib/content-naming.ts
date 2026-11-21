@@ -6,7 +6,7 @@
 // NOT become a page (Next.js, static HTML) are refused with the honest reason
 // instead of committing a dead file.
 
-import { detectRepoLayout } from '../sitemap/route-mapping';
+import { detectRepoLayoutDetailed } from '../sitemap/route-mapping';
 
 export type NewPathResult =
   | { ok: true; path: string }
@@ -53,7 +53,10 @@ export function newPagePath(files: string[], title: string): NewPathResult {
   if (!slug) return { ok: false, reason: 'Title must contain at least one letter or number.' };
   const cleaned = files.map(clean);
   const existing = new Set(cleaned);
-  const layout = detectRepoLayout(cleaned);
+  const detected = detectRepoLayoutDetailed(cleaned);
+  const layout = detected?.layout ?? null;
+  // App may live in a subfolder (e.g. astro-site/) — new files go under it.
+  const root = detected?.root ? `${detected.root}/` : '';
 
   if (layout === 'content-plan') {
     // Respect the repo's own ordering convention (e.g. pages/01-accueil.md).
@@ -69,7 +72,7 @@ export function newPagePath(files: string[], title: string): NewPathResult {
     return { ok: true, path: dedupe(`pages/${slug}.md`, existing) };
   }
   if (layout === 'astro') {
-    return { ok: true, path: dedupe(`src/pages/${slug}.md`, existing) };
+    return { ok: true, path: dedupe(`${root}src/pages/${slug}.md`, existing) };
   }
   if (layout === 'nextjs-app' || layout === 'nextjs-pages') {
     return {
@@ -109,9 +112,13 @@ export function newPostPath(
   const topDir = [...dirCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   if (topDir) return { ok: true, path: dedupe(`${topDir}/${slug}.md`, existing) };
 
-  // 2. Layout default.
-  const layout = detectRepoLayout(cleaned);
-  if (layout === 'astro') return { ok: true, path: dedupe(`src/content/blog/${slug}.md`, existing) };
+  // 2. Layout default (app may live in a subfolder — see newPagePath).
+  const detected = detectRepoLayoutDetailed(cleaned);
+  const layout = detected?.layout ?? null;
+  const root = detected?.root ? `${detected.root}/` : '';
+  if (layout === 'astro') {
+    return { ok: true, path: dedupe(`${root}src/content/blog/${slug}.md`, existing) };
+  }
   if (layout === 'content-plan') {
     return { ok: true, path: dedupe(`content/blog/${slug}.md`, existing) };
   }

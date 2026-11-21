@@ -5,6 +5,8 @@ import {
   buildSitemapFromFileList,
   buildSitemapAuto,
   detectRepoLayout,
+  detectRepoLayoutDetailed,
+  MAX_STATIC_HTML_PAGES,
 } from '../route-mapping';
 
 const opts = { siteId: 'site-1', siteName: 'Site 1', generatedAt: '2026-01-01T00:00:00.000Z' };
@@ -163,6 +165,106 @@ describe('buildSitemapAuto — existing layouts still work', () => {
 
   it('returns null for an unmappable repo', () => {
     expect(buildSitemapAuto(['README.md', 'notes/todo.txt'], opts)).toBeNull();
+  });
+});
+
+describe('buildSitemapAuto — app project in a subfolder', () => {
+  // Generic Site 1 fixture: Astro app under site-app/, locale dirs, plus the
+  // kind of public/ html fragments that used to fool the static-html fallback.
+  const subfolderAstro = [
+    'README.md',
+    'site-app/astro.config.mjs',
+    'site-app/package.json',
+    'site-app/src/pages/index.astro',
+    'site-app/src/pages/about.astro',
+    'site-app/src/pages/fr/index.astro',
+    'site-app/src/pages/fr/about.astro',
+    'site-app/src/pages/ma-fr/index.astro',
+    'site-app/src/pages/ma-en/index.astro',
+    'site-app/public/lib-frags/frag-1.html',
+    'site-app/public/lib-frags/frag-2.html',
+    'site-app/public/robots.txt',
+  ];
+
+  it('detects an Astro app one directory deep', () => {
+    expect(detectRepoLayoutDetailed(subfolderAstro)).toEqual({ layout: 'astro', root: 'site-app' });
+    expect(detectRepoLayout(subfolderAstro)).toBe('astro');
+  });
+
+  it('maps routes site-relative with locale roots, no public/ fragments', () => {
+    const res = buildSitemapAuto(subfolderAstro, opts);
+    expect(res).not.toBeNull();
+    expect(res!.layout).toBe('astro');
+    expect(res!.root).toBe('site-app');
+    const paths = pathsOf(res!.sitemap);
+    expect(paths).toEqual(['/', '/about', '/fr', '/fr/about', '/ma-en', '/ma-fr']);
+    expect(paths.some((p) => p.includes('lib-frags') || p.includes('site-app'))).toBe(false);
+  });
+
+  it('keeps sourceFile repo-root-relative so provider links resolve', () => {
+    const res = buildSitemapAuto(subfolderAstro, opts);
+    const home = res!.sitemap.pages.find((p) => p.path === '/');
+    const fr = res!.sitemap.pages.find((p) => p.path === '/fr');
+    expect(home?.sourceFile).toBe('site-app/src/pages/index.astro');
+    expect(fr?.sourceFile).toBe('site-app/src/pages/fr/index.astro');
+  });
+
+  it('ALWAYS prefers a subfolder app over the static-html fallback', () => {
+    // Loose .html at the root must not win over the detected app.
+    expect(detectRepoLayoutDetailed(['legacy.html', ...subfolderAstro])).toEqual({
+      layout: 'astro',
+      root: 'site-app',
+    });
+  });
+
+  it('detects a subfolder Next.js app router too', () => {
+    expect(detectRepoLayoutDetailed(['web/app/page.tsx', 'web/app/team/page.tsx'])).toEqual({
+      layout: 'nextjs-app',
+      root: 'web',
+    });
+    const res = buildSitemapAuto(['web/app/page.tsx', 'web/app/team/page.tsx'], opts);
+    expect(pathsOf(res!.sitemap)).toEqual(['/', '/team']);
+    expect(res!.sitemap.pages.find((p) => p.path === '/team')?.sourceFile).toBe(
+      'web/app/team/page.tsx',
+    );
+  });
+
+  it('a root app still wins over subfolder scanning (root = "")', () => {
+    expect(detectRepoLayoutDetailed(['src/pages/index.astro'])).toEqual({
+      layout: 'astro',
+      root: '',
+    });
+  });
+});
+
+describe('buildSitemapAuto — static-html sanity', () => {
+  it('excludes public/, assets/, dist/, node_modules/ and lib-frags dirs', () => {
+    const res = buildSitemapAuto(
+      [
+        'index.html',
+        'contact.html',
+        'public/frag.html',
+        'assets/widget.html',
+        'dist/index.html',
+        'node_modules/pkg/docs.html',
+        'lib-frags/section-1.html',
+        'theme/lib-frags/section-2.html',
+      ],
+      opts,
+    );
+    expect(res!.layout).toBe('static-html');
+    expect(pathsOf(res!.sitemap)).toEqual(['/', '/contact']);
+  });
+
+  it('returns null (422) for an implausible static page count instead of garbage', () => {
+    const many = Array.from({ length: MAX_STATIC_HTML_PAGES + 1 }, (_, i) => `page-${i}.html`);
+    expect(detectRepoLayout(many)).toBeNull();
+    expect(buildSitemapAuto(many, opts)).toBeNull();
+  });
+
+  it('still maps a plausible static site', () => {
+    const few = Array.from({ length: 20 }, (_, i) => `page-${i}.html`);
+    expect(buildSitemapAuto(few, opts)!.layout).toBe('static-html');
   });
 });
 
