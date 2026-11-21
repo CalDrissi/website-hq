@@ -61,7 +61,11 @@ const providerLabel = repo?.provider === 'github' ? 'GitHub' : 'GitLab';
 const rawHref = editPageHref(slug, path);
 const fileName = path.split('/').pop() ?? path;
 
-const config = file
+// Branch the builder on file kind: .astro component pages get the Astro-aware
+// section builder; everything else stays on the markdown block builder.
+const isAstro = /\.astro$/i.test(path);
+
+const mdConfig = file && !isAstro
   ? {
       slug,
       path,
@@ -75,6 +79,21 @@ const config = file
       },
     }
   : null;
+
+const astroConfig = file && isAstro
+  ? {
+      slug,
+      path,
+      baseRef: file.baseRef,
+      branch: file.branch,
+      content: file.content,
+      // The site's production URL — used to render REAL section previews in an
+      // iframe (clearly labelled "live-rendered"); honest outline when absent.
+      liveUrl: record.url || '',
+    }
+  : null;
+
+const config = mdConfig;
 ---
 
 <Base title={`${record.name} · Builder · ${fileName}`}>
@@ -110,6 +129,52 @@ const config = file
             </>
           )}
         </p>
+      </div>
+    ) : isAstro ? (
+      <div class="wrap awrap">
+        <aside class="side" aria-label="Sections">
+          <h3>Sections</h3>
+          <div id="ab-stack" role="list"></div>
+          <div class="addrow" id="ab-addrow">
+            <select id="ab-addsel" aria-label="Component to add"></select>
+            <button type="button" class="btn addblk" id="ab-add">+ Add section</button>
+          </div>
+          <div class="legend">
+            <span><i class="lg-mod"></i>Edited</span>
+            <span><i class="lg-add"></i>New</span>
+            <span><i class="lg-off"></i>Disabled</span>
+            <span><i class="lg-lock"></i>Locked</span>
+          </div>
+        </aside>
+
+        <section class="canvas">
+          <div class="col-h">
+            <b>Preview</b>
+            <span class="pill" id="ab-pvlabel">live-rendered from the deployed site</span>
+          </div>
+          <div class="frame aframe">
+            <div class="pv" id="ab-preview"></div>
+          </div>
+        </section>
+
+        <aside class="insp" aria-label="Section inspector">
+          <div id="ab-insp"></div>
+          <div class="meta">
+            <h3>File</h3>
+            <p class="muted">
+              Saving commits the rewritten <strong>{fileName}</strong> and any edited
+              component files to <strong>{repo?.fullName}</strong> ({file?.branch}) —
+              one commit per changed file.
+              {fileUrl && (
+                <>
+                  {' '}
+                  <a href={fileUrl} target="_blank" rel="noopener noreferrer">Open in {providerLabel} ↗</a>
+                </>
+              )}
+            </p>
+            <p class="status" id="ab-status" role="status" aria-live="polite"></p>
+          </div>
+        </aside>
       </div>
     ) : (
       <div class="wrap">
@@ -181,6 +246,9 @@ const config = file
 
   {config && (
     <script type="application/json" id="bld-config" set:html={JSON.stringify(config).replace(/</g, '\\u003c')} />
+  )}
+  {astroConfig && (
+    <script type="application/json" id="ab-config" set:html={JSON.stringify(astroConfig).replace(/</g, '\\u003c')} />
   )}
 </Base>
 
@@ -606,6 +674,604 @@ const config = file
   }
 </script>
 
+<script>
+  // ===================================================================
+  // ASTRO COMPONENT-PAGE BUILDER — section structure + per-section content.
+  // ===================================================================
+  import {
+    parseAstroPage,
+    serializeAstroPage,
+    toggleCommentBlock,
+    importedComponents,
+    DEFAULT_COMPONENT_SEP,
+    type AstroBlock,
+    type AstroPage,
+  } from '../../../lib/astro-page';
+  import {
+    parseComponentContent,
+    applyContentEdits,
+    componentImportPath,
+    resolveComponentRepoPath,
+    type ComponentContent,
+    type ContentField,
+  } from '../../../lib/astro-component';
+
+  interface AstroBuilderConfig {
+    slug: string;
+    path: string;
+    baseRef: string;
+    branch: string;
+    content: string;
+    liveUrl: string;
+  }
+
+  const abCfgEl = document.getElementById('ab-config');
+  if (abCfgEl) {
+    const cfg = JSON.parse(abCfgEl.textContent || 'null') as AstroBuilderConfig;
+
+    const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+    const stackEl = $('ab-stack');
+    const previewEl = $('ab-preview');
+    const inspEl = $('ab-insp');
+    const statusEl = $('ab-status');
+    const pvLabel = $('ab-pvlabel');
+    const addSel = $<HTMLSelectElement>('ab-addsel');
+    const addBtn = $<HTMLButtonElement>('ab-add');
+    const countEl = document.getElementById('bld-count')!;
+    const saveBtn = document.getElementById('bld-save') as HTMLButtonElement;
+    const discardBtn = document.getElementById('bld-discard') as HTMLButtonElement;
+
+    let origContent = cfg.content;
+    let baseRef = cfg.baseRef;
+    let page: AstroPage = parseAstroPage(origContent);
+    let selected = -1; // index into page.blocks (component blocks only selectable)
+    let splitOk = serializeAstroPage(page) === origContent;
+
+    // Per-component content edits, keyed by repo path. Each entry caches the
+    // fetched source + its parsed fields + an id→value edit map.
+    interface CompState {
+      repoPath: string | null;
+      baseRef: string;
+      source: string;
+      content: ComponentContent;
+      edits: Record<string, string>;
+      error?: string;
+      loading?: boolean;
+    }
+    const compByName = new Map<string, CompState>();
+
+    // Populate the "add section" picker with imported components not already
+    // present enabled (so the list offers meaningful additions + duplicates).
+    function refreshAddPicker() {
+      const imports = importedComponents(origContent).filter((n) => n !== 'PageLayout');
+      addSel.innerHTML = '';
+      for (const name of imports) {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        addSel.appendChild(opt);
+      }
+      addBtn.disabled = imports.length === 0;
+    }
+
+    function componentBlocks(): { block: AstroBlock; index: number }[] {
+      const out: { block: AstroBlock; index: number }[] = [];
+      page.blocks.forEach((b, i) => {
+        if (b.kind === 'component') out.push({ block: b, index: i });
+      });
+      return out;
+    }
+
+    // ---- change tracking -------------------------------------------------
+    function structuralDirty(): boolean {
+      return splitOk && serializeAstroPage(page) !== origContent;
+    }
+    function contentEditCount(): number {
+      let n = 0;
+      for (const st of compByName.values()) {
+        for (const f of st.content.fields) {
+          if (st.edits[f.id] !== undefined && st.edits[f.id] !== f.value) n++;
+        }
+      }
+      return n;
+    }
+    function isDirty(): boolean {
+      return structuralDirty() || contentEditCount() > 0;
+    }
+
+    function updateBar() {
+      const struct = structuralDirty();
+      const edits = contentEditCount();
+      const bits: string[] = [];
+      if (struct) bits.push('structure changed');
+      if (edits) bits.push(`${edits} text edit${edits === 1 ? '' : 's'}`);
+      const dirty = struct || edits > 0;
+      countEl.textContent = dirty ? bits.join(' · ') : 'No changes';
+      countEl.classList.toggle('dirty', dirty);
+      saveBtn.disabled = !dirty || !baseRef || !splitOk;
+      discardBtn.disabled = !dirty;
+    }
+
+    // ---- stack -----------------------------------------------------------
+    function renderStack() {
+      stackEl.innerHTML = '';
+      const comps = componentBlocks();
+      comps.forEach(({ block, index }, pos) => {
+        const st = compByName.get(block.name!);
+        const edited = st
+          ? st.content.fields.some((f) => st.edits[f.id] !== undefined && st.edits[f.id] !== f.value)
+          : false;
+        const row = document.createElement('div');
+        row.className =
+          'blk' +
+          (index === selected ? ' sel' : '') +
+          (block.disabled ? ' off' : '') +
+          (edited ? ' mod' : '');
+        row.setAttribute('role', 'listitem');
+        const ic = document.createElement('span');
+        ic.className = 'ic';
+        ic.textContent = block.disabled ? '∅' : '▣';
+        const lbl = document.createElement('span');
+        lbl.className = 'lbl';
+        lbl.textContent = block.name ?? 'Component';
+        if (block.disabled) lbl.textContent += ' (off)';
+        const tools = document.createElement('span');
+        tools.className = 'tools';
+        const mk = (txt: string, title: string, fn: () => void, disabled = false) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = txt;
+          btn.title = title;
+          btn.disabled = disabled;
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            fn();
+          });
+          tools.appendChild(btn);
+        };
+        mk('↑', 'Move up', () => moveSection(pos, -1), pos === 0);
+        mk('↓', 'Move down', () => moveSection(pos, +1), pos === comps.length - 1);
+        mk(block.disabled ? '◼' : '⊘', block.disabled ? 'Enable' : 'Disable (comment out)', () => {
+          toggleCommentBlock(block);
+          renderAll();
+        });
+        mk('×', 'Remove section', () => removeSection(index));
+        row.append(ic, lbl, tools);
+        row.addEventListener('click', () => select(index));
+        stackEl.appendChild(row);
+      });
+      if (comps.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'empty';
+        p.textContent = 'No section components found in this page layout.';
+        stackEl.appendChild(p);
+      }
+    }
+
+    // ---- preview ---------------------------------------------------------
+    function renderPreview() {
+      previewEl.innerHTML = '';
+      const block = page.blocks[selected];
+      if (!block || block.kind !== 'component') {
+        // Honest structural outline of the whole page.
+        pvLabel.textContent = 'page outline';
+        const ol = document.createElement('div');
+        ol.className = 'ab-outline';
+        componentBlocks().forEach(({ block: b }) => {
+          const row = document.createElement('div');
+          row.className = 'ab-ol' + (b.disabled ? ' off' : '');
+          row.textContent = (b.disabled ? '∅ ' : '▣ ') + b.name;
+          ol.appendChild(row);
+        });
+        previewEl.appendChild(ol);
+        return;
+      }
+      // A real section is selected → render the LIVE page in an iframe, honestly
+      // labelled. The preview is the deployed site, not a local re-render.
+      if (cfg.liveUrl) {
+        pvLabel.textContent = 'live-rendered from the deployed site';
+        const liveHref = normalizeLive(cfg.liveUrl, cfg.path);
+        const frame = document.createElement('iframe');
+        frame.className = 'ab-live';
+        frame.src = liveHref;
+        frame.loading = 'lazy';
+        frame.title = `Live render of ${cfg.path}`;
+        previewEl.appendChild(frame);
+        const note = document.createElement('p');
+        note.className = 'ab-livenote';
+        note.innerHTML = '';
+        note.append(`Live page at `);
+        const a = document.createElement('a');
+        a.href = liveHref;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = liveHref;
+        note.append(a);
+        note.append(
+          ` — this reflects what's deployed now, not your unsaved edits (those land on the next deploy).`,
+        );
+        previewEl.appendChild(note);
+      } else {
+        pvLabel.textContent = 'page outline';
+        const p = document.createElement('p');
+        p.className = 'pv-empty';
+        p.textContent =
+          'No production URL set for this site — add one on the site settings to see a live-rendered preview. Showing structure only.';
+        previewEl.appendChild(p);
+      }
+    }
+
+    /** Map the repo page path to its public route on the live site. */
+    function normalizeLive(liveUrl: string, repoPath: string): string {
+      let base = liveUrl.trim();
+      if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
+      base = base.replace(/\/+$/, '');
+      // astro-site/src/pages/index.astro → /
+      // astro-site/src/pages/fr/index.astro → /fr/
+      const m = /(?:^|\/)pages\/(.*)\.astro$/.exec(repoPath);
+      if (!m) return base + '/';
+      let route = m[1].replace(/\/?index$/, '');
+      return base + '/' + (route ? route + '/' : '');
+    }
+
+    // ---- inspector (per-section content) ---------------------------------
+    async function renderInspector() {
+      inspEl.innerHTML = '';
+      const block = page.blocks[selected];
+      if (!block || block.kind !== 'component') {
+        const p = document.createElement('p');
+        p.className = 'lock-note';
+        p.textContent = 'Select a section on the left to edit its content.';
+        inspEl.appendChild(p);
+        return;
+      }
+      const head = document.createElement('div');
+      head.className = 'insp-title';
+      const b = document.createElement('b');
+      b.textContent = block.name ?? 'Component';
+      head.appendChild(b);
+      if (block.disabled) {
+        const tag = document.createElement('span');
+        tag.className = 'tag off';
+        tag.textContent = 'Disabled';
+        head.appendChild(tag);
+      }
+      inspEl.appendChild(head);
+
+      const name = block.name!;
+      let st = compByName.get(name);
+      if (!st) {
+        // Show a loading note, fetch, then re-render once from scratch.
+        const p = document.createElement('p');
+        p.className = 'lock-note';
+        p.textContent = 'Loading component source…';
+        inspEl.appendChild(p);
+        st = await loadComponent(name);
+        if (selected < 0 || page.blocks[selected] !== block) return; // selection moved
+        void renderInspector(); // re-render now that source is loaded
+        return;
+      }
+      if (st.loading) {
+        const p = document.createElement('p');
+        p.className = 'lock-note';
+        p.textContent = 'Loading component source…';
+        inspEl.appendChild(p);
+        return;
+      }
+      if (st.error) {
+        const p = document.createElement('p');
+        p.className = 'lock-note err';
+        p.textContent = st.error;
+        inspEl.appendChild(p);
+        return;
+      }
+
+      const c = st.content;
+      if (c.model === 'none' || c.fields.length === 0) {
+        const p = document.createElement('p');
+        p.className = 'lock-note';
+        p.textContent =
+          c.note || 'Content source not detected for this section — edit the component as raw.';
+        inspEl.appendChild(p);
+        if (st.repoPath) addRawLink(st.repoPath);
+        return;
+      }
+
+      const sub = document.createElement('p');
+      sub.className = 'insp-sub';
+      sub.textContent =
+        c.model === 'inline-i18n'
+          ? `Editing the ${c.locale ?? 'default'} copy (${c.fields.length} field${c.fields.length === 1 ? '' : 's'}). Other locales are untouched.`
+          : `Fragment "${c.fragmentId}" — editable text replacements (${c.fields.length}).`;
+      inspEl.appendChild(sub);
+
+      for (const f of c.fields) {
+        const wrap = document.createElement('div');
+        wrap.className = 'f';
+        const label = document.createElement('label');
+        label.textContent = f.label;
+        const cur = st.edits[f.id] ?? f.value;
+        const multi = cur.length > 60 || cur.includes('\n');
+        const input = multi ? document.createElement('textarea') : document.createElement('input');
+        if (multi) (input as HTMLTextAreaElement).rows = Math.min(8, cur.split('\n').length + 1);
+        else (input as HTMLInputElement).type = 'text';
+        input.value = cur;
+        input.setAttribute('aria-label', `${name} · ${f.label}`);
+        input.addEventListener('input', () => {
+          const v = (input as HTMLInputElement | HTMLTextAreaElement).value;
+          if (v === f.value) delete st!.edits[f.id];
+          else st!.edits[f.id] = v;
+          if ((input.value === f.value) !== wrap.classList.contains('clean')) {
+            wrap.classList.toggle('edited', input.value !== f.value);
+          }
+          renderStack();
+          updateBar();
+        });
+        if (cur !== f.value) wrap.classList.add('edited');
+        wrap.append(label, input);
+        inspEl.appendChild(wrap);
+      }
+      if (st.repoPath) addRawLink(st.repoPath);
+    }
+
+    function addRawLink(repoPath: string) {
+      const p = document.createElement('p');
+      p.className = 'hint';
+      const a = document.createElement('a');
+      a.href = `/sites/${cfg.slug}/edit?path=${encodeURIComponent(repoPath)}`;
+      a.textContent = 'Open component in the raw editor';
+      p.append('Need more control? ', a, '.');
+      inspEl.appendChild(p);
+    }
+
+    async function loadComponent(name: string): Promise<CompState> {
+      const spec = componentImportPath(origContent, name);
+      const repoPath = spec ? resolveComponentRepoPath(cfg.path, spec) : null;
+      const st: CompState = {
+        repoPath,
+        baseRef: '',
+        source: '',
+        content: { model: 'none', fields: [] },
+        edits: {},
+        loading: true,
+      };
+      compByName.set(name, st);
+      if (!repoPath) {
+        st.loading = false;
+        st.error = `Can't resolve ${name}'s source file from the import — edit it directly in the repo.`;
+        return st;
+      }
+      try {
+        const res = await fetch(
+          `/api/sites/${encodeURIComponent(cfg.slug)}/content?path=${encodeURIComponent(repoPath)}`,
+        );
+        const body = (await res.json().catch(() => ({}))) as {
+          content?: string;
+          baseRef?: string;
+          error?: string;
+        };
+        if (!res.ok || typeof body.content !== 'string') {
+          st.error = body.error || `Could not load ${repoPath} (${res.status}).`;
+        } else {
+          st.source = body.content;
+          st.baseRef = body.baseRef ?? '';
+          st.content = parseComponentContent(body.content);
+        }
+      } catch (err) {
+        st.error = `Network error loading ${repoPath}: ${(err as Error).message}`;
+      }
+      st.loading = false;
+      return st;
+    }
+
+    // ---- structural ops --------------------------------------------------
+    function moveSection(pos: number, dir: -1 | 1) {
+      const comps = componentBlocks();
+      const j = pos + dir;
+      if (j < 0 || j >= comps.length) return;
+      const a = comps[pos].index;
+      const b = comps[j].index;
+      // Swap the two component blocks' positions, keeping each block's own text.
+      // To preserve layout, swap text/name/disabled but keep separators in place.
+      const blkA = page.blocks[a];
+      const blkB = page.blocks[b];
+      const sepA = blkA.sep;
+      const sepB = blkB.sep;
+      page.blocks[a] = blkB;
+      page.blocks[b] = blkA;
+      page.blocks[a].sep = sepA;
+      page.blocks[b].sep = sepB;
+      selected = b;
+      renderAll();
+    }
+
+    function removeSection(index: number) {
+      const block = page.blocks[index];
+      if (!confirm(`Remove the ${block.name} section from this page?`)) return;
+      // Fold this block's trailing separator into the previous block so spacing
+      // stays balanced and no double blank line is left behind.
+      if (index > 0) page.blocks[index - 1].sep = block.sep;
+      page.blocks.splice(index, 1);
+      if (selected >= page.blocks.length || selected === index) selected = -1;
+      renderAll();
+    }
+
+    addBtn.addEventListener('click', () => {
+      const name = addSel.value;
+      if (!name) return;
+      const comps = componentBlocks();
+      const newBlock: AstroBlock = {
+        kind: 'component',
+        text: `<${name} />`,
+        sep: '',
+        locked: false,
+        name,
+        disabled: false,
+      };
+      if (comps.length > 0) {
+        // Insert after the last component; inherit its separator, give the
+        // previous one a standard section separator.
+        const last = comps[comps.length - 1];
+        newBlock.sep = last.block.sep;
+        last.block.sep = DEFAULT_COMPONENT_SEP;
+        page.blocks.splice(last.index + 1, 0, newBlock);
+        selected = last.index + 1;
+      } else {
+        newBlock.sep = '\n';
+        page.blocks.push(newBlock);
+        selected = page.blocks.length - 1;
+      }
+      renderAll();
+    });
+
+    function select(i: number) {
+      selected = i;
+      renderAll();
+    }
+
+    function renderAll() {
+      renderStack();
+      renderPreview();
+      void renderInspector();
+      updateBar();
+    }
+
+    // ---- status msg (shares the Settings-link behaviour) -----------------
+    function renderMsg(text: string, isErr: boolean) {
+      statusEl.className = 'status' + (isErr ? ' status-error' : text ? ' status-ok' : '');
+      statusEl.textContent = '';
+      String(text)
+        .split('/settings')
+        .forEach((part, i) => {
+          if (i > 0) {
+            const link = document.createElement('a');
+            link.href = '/settings';
+            link.textContent = 'Settings';
+            statusEl.appendChild(link);
+          }
+          statusEl.append(part);
+        });
+    }
+
+    // ---- save ------------------------------------------------------------
+    // One commit for the rewritten .astro page (if structure changed), plus one
+    // commit per component whose text fields changed. Each goes through the
+    // existing PUT /content API (read-only token → honest 403 with Settings link).
+    discardBtn.addEventListener('click', () => {
+      page = parseAstroPage(origContent);
+      splitOk = serializeAstroPage(page) === origContent;
+      for (const st of compByName.values()) st.edits = {};
+      selected = -1;
+      renderAll();
+      renderMsg('', false);
+    });
+
+    saveBtn.addEventListener('click', async () => {
+      if (!isDirty()) return;
+      saveBtn.disabled = true;
+      renderMsg('Committing…', false);
+
+      const results: string[] = [];
+      let failed: string | null = null;
+
+      // 1) Component content edits.
+      for (const [name, st] of compByName.entries()) {
+        if (!st.repoPath || !st.baseRef) continue;
+        const changed = st.content.fields.some(
+          (f) => st.edits[f.id] !== undefined && st.edits[f.id] !== f.value,
+        );
+        if (!changed) continue;
+        const next = applyContentEdits(st.source, st.content.fields, st.edits);
+        if (next === st.source) continue;
+        const r = await commitFile(st.repoPath, next, st.baseRef, `edit(${name}): content via Website HQ`);
+        if (!r.ok) {
+          failed = r.error;
+          break;
+        }
+        results.push(`${name} ${r.shortId ?? ''}`.trim());
+        // Rebase local state onto the committed bytes.
+        st.source = next;
+        st.content = parseComponentContent(next);
+        st.edits = {};
+        if (r.newBaseRef) st.baseRef = r.newBaseRef;
+      }
+
+      // 2) Page structure.
+      if (!failed && structuralDirty()) {
+        const next = serializeAstroPage(page);
+        const r = await commitFile(cfg.path, next, baseRef, `edit(${cfg.path.split('/').pop()}): sections via Website HQ`);
+        if (!r.ok) failed = r.error;
+        else {
+          results.push(`page ${r.shortId ?? ''}`.trim());
+          origContent = next;
+          if (r.newBaseRef) baseRef = r.newBaseRef;
+          else baseRef = '';
+          page = parseAstroPage(origContent);
+          splitOk = serializeAstroPage(page) === origContent;
+        }
+      }
+
+      if (failed) {
+        renderMsg(failed, true);
+      } else if (results.length === 0) {
+        renderMsg('Nothing to commit.', false);
+      } else {
+        renderMsg(`Committed: ${results.join(', ')}.`, false);
+      }
+      selected = -1;
+      renderAll();
+    });
+
+    async function commitFile(
+      path: string,
+      content: string,
+      base: string,
+      message: string,
+    ): Promise<{ ok: true; shortId: string | null; newBaseRef: string | null } | { ok: false; error: string }> {
+      try {
+        const res = await fetch(`/api/sites/${encodeURIComponent(cfg.slug)}/content`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path, content, baseRef: base, message }),
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          commit?: { shortId: string | null };
+          newBaseRef?: string | null;
+        };
+        if (!res.ok) return { ok: false, error: body.error || `Commit failed (${res.status}).` };
+        return { ok: true, shortId: body.commit?.shortId ?? null, newBaseRef: body.newBaseRef ?? null };
+      } catch (err) {
+        return { ok: false, error: `Network error: ${(err as Error).message}` };
+      }
+    }
+
+    // ---- unsaved-changes guard (matches the markdown builder) ------------
+    let confirmedLeave = false;
+    const rawLink = document.getElementById('bld-raw');
+    rawLink?.addEventListener('click', (ev) => {
+      if (!isDirty()) return;
+      if (window.confirm('You have unsaved changes — discard them and open the raw editor?')) {
+        confirmedLeave = true;
+      } else {
+        ev.preventDefault();
+      }
+    });
+    window.addEventListener('beforeunload', (ev) => {
+      if (confirmedLeave || !isDirty()) return;
+      ev.preventDefault();
+      ev.returnValue = '';
+    });
+
+    if (!splitOk) {
+      renderMsg('This .astro page could not be parsed into sections safely — use the Raw editor instead.', true);
+      saveBtn.disabled = true;
+    }
+    refreshAddPicker();
+    renderAll();
+  }
+</script>
+
 <style>
   .builder {
     display: flex;
@@ -915,4 +1581,61 @@ const config = file
   .status.status-ok { color: #1a7f37; }
   .status.status-error { color: #b3261e; }
   .status a { color: inherit; font-weight: 600; }
+
+  /* ---------- Astro component-page builder ---------- */
+  .legend .lg-off { background: var(--ax-text-3); opacity: .5; }
+  #ab-stack .blk { display: flex; align-items: center; gap: 8px; padding: 8px 9px;
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el); margin-bottom: 6px;
+    background: var(--ax-surface); font-size: 13px; cursor: pointer; }
+  #ab-stack .blk:hover { border-color: var(--ax-border-em); }
+  #ab-stack .blk.sel { border-color: var(--ax-accent); box-shadow: 0 0 0 2px rgba(0, 0, 0, .12); }
+  #ab-stack .blk.mod { border-left: 3px solid #e6b400; }
+  #ab-stack .blk.off { opacity: .6; }
+  #ab-stack .blk.off .lbl { text-decoration: line-through; }
+  #ab-stack .blk .ic { width: 22px; height: 22px; border-radius: 5px; background: var(--ax-bg);
+    display: grid; place-items: center; font-size: 11px; color: var(--ax-text-2); flex: none; }
+  #ab-stack .blk .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ab-stack .blk .tools { display: none; gap: 2px; flex: none; }
+  #ab-stack .blk:hover .tools, #ab-stack .blk.sel .tools { display: inline-flex; }
+  #ab-stack .blk .tools button { border: 0; background: transparent; color: var(--ax-text-3);
+    font: inherit; font-size: 12px; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
+  #ab-stack .blk .tools button:hover:not(:disabled) { background: var(--ax-hover); color: var(--ax-text); }
+  #ab-stack .blk .tools button:disabled { opacity: .35; cursor: default; }
+  #ab-stack .empty { color: var(--ax-text-3); font-size: 12.5px; padding: 6px; }
+
+  .awrap #ab-addrow { display: flex; gap: 6px; margin-top: 10px; }
+  .awrap #ab-addsel { flex: 1; min-width: 0; border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el); background: var(--ax-bg); color: var(--ax-text);
+    padding: 7px 8px; font: inherit; font-size: 12.5px; }
+
+  .aframe { height: calc(100vh - 150px); max-width: 100%; display: flex; flex-direction: column; }
+  .aframe .pv { padding: 0; height: 100%; display: flex; flex-direction: column; }
+  .ab-live { flex: 1; width: 100%; border: 0; background: #fff; }
+  .ab-livenote { font-size: 11.5px; color: var(--ax-text-3); padding: 8px 12px; margin: 0;
+    border-top: 1px solid var(--ax-border); line-height: 1.5; }
+  .ab-livenote a { color: var(--ax-info); word-break: break-all; }
+  .ab-outline { padding: 18px 22px; }
+  .ab-outline .ab-ol { padding: 8px 12px; border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el); margin-bottom: 6px; font-size: 13px; background: var(--ax-bg); }
+  .ab-outline .ab-ol.off { opacity: .55; text-decoration: line-through; }
+
+  #ab-insp .insp-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  #ab-insp .insp-title b { font-size: 15px; }
+  #ab-insp .tag { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+  #ab-insp .tag.off { background: var(--ax-hover); color: var(--ax-text-2); }
+  #ab-insp .insp-sub { font-size: 11.5px; color: var(--ax-text-2); line-height: 1.5; margin: 0 0 14px; }
+  #ab-insp .f { margin-bottom: 12px; }
+  #ab-insp .f label { display: block; font-size: 12px; color: var(--ax-text-2); margin-bottom: 5px; }
+  #ab-insp .f.edited label { color: var(--ax-on-warning); font-weight: 600; }
+  #ab-insp .f input, #ab-insp .f textarea { width: 100%; border: 1px solid var(--ax-border);
+    border-radius: var(--ax-r-el); background: var(--ax-bg); color: var(--ax-text);
+    padding: 8px 10px; font: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }
+  #ab-insp .f.edited input, #ab-insp .f.edited textarea { border-color: #e6b400; }
+  #ab-insp .lock-note { font-size: 12px; color: var(--ax-text-2); background: var(--ax-bg);
+    border: 1px solid var(--ax-border); border-radius: var(--ax-r-el); padding: 8px 10px;
+    margin: 0 0 10px; line-height: 1.5; }
+  #ab-insp .lock-note.err { color: #b3261e; background: rgba(179, 38, 30, 0.07);
+    border-color: rgba(179, 38, 30, 0.25); }
+  #ab-insp .hint { font-size: 11.5px; color: var(--ax-text-3); line-height: 1.5; margin: 4px 0 0; }
+  #ab-insp .hint a { color: var(--ax-info); }
 </style>
