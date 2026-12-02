@@ -10,6 +10,35 @@ content, pages, deploys, and (later) business metrics from one place.
 Built with a standing fleet of specialized agents (one Docker container + git worktree each),
 a shared graphify codebase map, and OpenViking memory. See the agentic dev method guide.
 
+## Team quickstart
+
+```bash
+git clone git@github.com:CalDrissi/website-hq.git && cd website-hq
+pnpm install          # Node >= 22 required (Astro)
+pnpm dev              # local dev (KV/R2 bindings emulated via platformProxy)
+pnpm test             # vitest (src/**) — 392 tests
+```
+
+**Live app:** https://websites.virtusoperandi.com (ask the owner for a login — team users are
+managed in Settings → Team; roles: `admin` | `editor`).
+
+**Deploy:** every push to `main` auto-deploys via GitHub Actions (`.github/workflows/deploy.yml`,
+gated by `qa-gate.yml`). Manual deploy needs `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`
+in a local `cloudflare.local.env` (gitignored — ask the owner), then `pnpm deploy`.
+
+**Secrets (Worker, already set in production — never commit values):**
+`AUTH_USERNAME` `AUTH_PASSWORD` `SESSION_SECRET` `CF_API_TOKEN` `CF_ACCOUNT_ID`
+`GITLAB_URL` `GITLAB_TOKEN`. Provider tokens can also be supplied at runtime via
+Settings → Connections (stored AES-GCM-encrypted in KV; connection-first, env fallback).
+⚠️ Add dashboard vars as **Secret** type — plain-text vars are wiped on every deploy.
+
+**Map of the app:** screens in `src/pages/` (fleet `/`, `/business`, `/settings`,
+`/notifications`, per-site `sites/[site]/…` incl. `builder`, `edit`, `media`, `seo`,
+`analytics`, `leads`, `orders`); domain logic in `src/lib/`; provider clients in
+`src/{gitlab,github,cloudflare}/`; sitemap/route mapping in `src/sitemap/`.
+Public (unauthenticated) surface: only `/api/public/<slug>/{lead,order}` (secret-gated)
+and `/m/<slug>/…` media.
+
 ## App foundation
 
 Astro (server output) + React islands, targeting Cloudflare Workers via `@astrojs/cloudflare`.

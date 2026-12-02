@@ -18,3 +18,7 @@ cloudflare.local.env
 .playwright-mcp/
 test-results/
 playwright-report/
+acceptance-round2-screenshots/
+qa/previews-live/
+.playwright-mcp/
+CLAUDE.md
